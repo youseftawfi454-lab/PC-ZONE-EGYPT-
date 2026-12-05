@@ -1,0 +1,6 @@
+{
+  "name": "PC Zone Egypt — PC, Laptops & Hardware",
+  "description": "PC Zone Egypt: Full-stack PC, Laptop, Workstation, Monitors, and Hardware e-commerce store and PWA with InstaPay, Mobile Wallets, Cash on Delivery, persistent Live Chat, and Admin Panel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

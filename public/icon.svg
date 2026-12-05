@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="pcz-bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#5B21B6" />
+      <stop offset="100%" stop-color="#7C3AED" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#pcz-bg)" />
+  <path
+    d="M104 72H344L440 168V408C440 425.7 425.7 440 408 440H168L72 344V104C72 86.3 86.3 72 104 72Z"
+    stroke="#FFFFFF"
+    stroke-width="32"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M152 344V168H218C246.7 168 264 185.6 264 212.8C264 240 246.7 257.6 218 257.6H152"
+    stroke="#FFFFFF"
+    stroke-width="36"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M280 224H368L280 344H368"
+    stroke="#FFFFFF"
+    stroke-width="36"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <circle cx="371" cy="157" r="21" fill="#38BDF8" />
+</svg>
