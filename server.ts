@@ -55,11 +55,31 @@ async function startServer() {
   } else {
     const distDir = path.resolve(__dirname, 'dist');
     const publicHtmlDir = path.resolve(__dirname, 'public_html');
-    const staticDir = fs.existsSync(distDir) ? distDir : publicHtmlDir;
+    const staticDir = fs.existsSync(path.join(distDir, 'index.html'))
+      ? distDir
+      : fs.existsSync(path.join(publicHtmlDir, 'index.html'))
+        ? publicHtmlDir
+        : distDir;
 
     if (fs.existsSync(staticDir)) {
-      app.use(express.static(staticDir));
+      app.use(
+        express.static(staticDir, {
+          setHeaders: (res, filePath) => {
+            const base = path.basename(filePath);
+            if (
+              base === 'index.html' ||
+              base === 'sw.js' ||
+              base === 'registerSW.js' ||
+              base === 'manifest.webmanifest' ||
+              base === 'manifest.json'
+            ) {
+              res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+            }
+          },
+        })
+      );
       app.get('*', (_req, res) => {
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         res.sendFile(path.join(staticDir, 'index.html'));
       });
     }

@@ -655,3 +655,26 @@ export function filterAndSortProducts(
   }
   return [...filtered].sort((a, b) => Number(b.featured) - Number(a.featured) || a.id - b.id);
 }
+
+export interface AppRoute {
+  view: 'store' | 'product' | 'admin';
+  productId: number | null;
+}
+
+export function parseRoute(pathname: string): AppRoute {
+  const rawPath = (pathname || '/').split('?')[0].split('#')[0];
+  const normalized = rawPath.replace(/\/{2,}/g, '/').replace(/\/+$/, '') || '/';
+  const lower = normalized.toLowerCase();
+
+  if (lower === '/admin' || lower.startsWith('/admin/')) {
+    return { view: 'admin', productId: null };
+  }
+
+  const prodMatch = lower.match(/^\/products?\/(\d+)$/);
+  if (prodMatch) {
+    return { view: 'product', productId: Number(prodMatch[1]) };
+  }
+
+  return { view: 'store', productId: null };
+}
+

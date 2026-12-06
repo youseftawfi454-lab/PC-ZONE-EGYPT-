@@ -18,8 +18,8 @@
 </IfModule>
 
 <IfModule mod_headers.c>
-  # Ensure Service Worker and Web App Manifest are never aggressively cached
-  <FilesMatch "^(sw\.js|registerSW\.js|manifest\.webmanifest|manifest\.json)$">
+  # Ensure SPA index.html, Service Worker, and Web App Manifest are never aggressively cached
+  <FilesMatch "^(index\.html|sw\.js|registerSW\.js|manifest\.webmanifest|manifest\.json)$">
     Header set Cache-Control "no-cache, no-store, must-revalidate"
   </FilesMatch>
 </IfModule>

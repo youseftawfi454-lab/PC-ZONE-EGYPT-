@@ -20,8 +20,8 @@
 </IfModule>
 
 <IfModule mod_headers.c>
-  # Prevent caching for PWA Service Workers and Manifests
-  <FilesMatch "^(sw\.js|registerSW\.js|manifest\.webmanifest|manifest\.json)$">
+  # Prevent caching for SPA index.html, PWA Service Workers, and Manifests
+  <FilesMatch "^(index\.html|sw\.js|registerSW\.js|manifest\.webmanifest|manifest\.json)$">
     Header set Cache-Control "no-cache, no-store, must-revalidate"
   </FilesMatch>
   # Enable CORS and security headers for static uploads

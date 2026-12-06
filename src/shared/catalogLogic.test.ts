@@ -6,6 +6,7 @@ import {
   filterAndSortProducts,
   formatEgpPrice,
   isValidEgyptianPhone,
+  parseRoute,
   sanitizeText,
   validateCheckoutInput,
   type Product,
@@ -232,3 +233,15 @@ test('filterAndSortProducts filters by category, stock, search, drawerFilter, an
 test('sanitizeText strips angle brackets and control chars', () => {
   assert.equal(sanitizeText('  <script>alert(1)</script>  '), 'scriptalert(1)/script');
 });
+
+test('parseRoute resolves /admin, /admin/, /product/:id, and storefront routes accurately', () => {
+  assert.deepEqual(parseRoute('/admin'), { view: 'admin', productId: null });
+  assert.deepEqual(parseRoute('/admin/'), { view: 'admin', productId: null });
+  assert.deepEqual(parseRoute('/ADMIN/orders'), { view: 'admin', productId: null });
+  assert.deepEqual(parseRoute('/admin/?tab=products'), { view: 'admin', productId: null });
+  assert.deepEqual(parseRoute('/product/42'), { view: 'product', productId: 42 });
+  assert.deepEqual(parseRoute('/products/108/'), { view: 'product', productId: 108 });
+  assert.deepEqual(parseRoute('/'), { view: 'store', productId: null });
+  assert.deepEqual(parseRoute('/unknown-page'), { view: 'store', productId: null });
+});
+

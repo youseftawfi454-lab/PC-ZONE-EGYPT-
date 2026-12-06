@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Component, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { AdminDashboard } from './components/AdminDashboard.tsx';
 import { AuthModal } from './components/AuthModal.tsx';
 import { CartDrawer } from './components/CartDrawer.tsx';
 import { CheckoutModal } from './components/CheckoutModal.tsx';
@@ -21,6 +22,7 @@ import {
 } from './lib/api.ts';
 import {
   filterAndSortProducts,
+  parseRoute,
   type CartItem,
   type DrawerFilterSelection,
   type Product,
@@ -31,16 +33,59 @@ const DEFAULT_PAYMENT_CONFIG: PaymentConfig = {
   instapayHandle: 'pczonestore@instapay',
 };
 
-function parseRoute(pathname: string): {
-  view: 'store' | 'product';
-  productId: number | null;
-} {
-  const clean = pathname.replace(/\/+$/, '') || '/';
-  const prodMatch = clean.match(/^\/products?\/(\d+)$/);
-  if (prodMatch) {
-    return { view: 'product', productId: Number(prodMatch[1]) };
+interface AdminErrorBoundaryProps {
+  lang: Lang;
+  onBackToStore: () => void;
+  children: ReactNode;
+}
+
+interface AdminErrorBoundaryState {
+  hasError: boolean;
+  message: string;
+}
+
+class AdminErrorBoundary extends Component<AdminErrorBoundaryProps, AdminErrorBoundaryState> {
+  constructor(props: AdminErrorBoundaryProps) {
+    super(props);
+    this.state = { hasError: false, message: '' };
   }
-  return { view: 'store', productId: null };
+
+  static getDerivedStateFromError(error: Error): AdminErrorBoundaryState {
+    return { hasError: true, message: error?.message || 'Unexpected error in Admin Dashboard' };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      const isAr = this.props.lang === 'ar';
+      return (
+        <section className="max-w-lg mx-auto px-4 py-12">
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-800 p-6 space-y-4 text-center shadow-sm">
+            <h1 className="text-lg font-extrabold text-rose-600 dark:text-rose-400">
+              {isAr ? 'تعذر تحميل لوحة التحكم' : 'Unable to load Admin Dashboard'}
+            </h1>
+            <p className="text-xs text-slate-600 dark:text-slate-300">{this.state.message}</p>
+            <div className="flex items-center justify-center gap-3">
+              <button
+                type="button"
+                onClick={() => this.setState({ hasError: false, message: '' })}
+                className="px-4 py-2 rounded-xl bg-[#1d8cd8] text-white text-xs font-bold cursor-pointer"
+              >
+                {isAr ? 'إعادة المحاولة' : 'Retry'}
+              </button>
+              <button
+                type="button"
+                onClick={this.props.onBackToStore}
+                className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold cursor-pointer"
+              >
+                {isAr ? 'العودة للمتجر' : 'Back to Store'}
+              </button>
+            </div>
+          </div>
+        </section>
+      );
+    }
+    return this.props.children;
+  }
 }
 
 export default function App() {
@@ -100,6 +145,7 @@ export default function App() {
   const [compareIds, setCompareIds] = useState<number[]>([]);
 
   const [user, setUser] = useState<ApiUser | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
@@ -120,6 +166,14 @@ export default function App() {
       window.history.pushState({}, '', '/');
     }
     setRoute({ view: 'store', productId: null });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const navigateToAdmin = useCallback(() => {
+    if (window.location.pathname !== '/admin') {
+      window.history.pushState({}, '', '/admin');
+    }
+    setRoute({ view: 'admin', productId: null });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -226,7 +280,8 @@ export default function App() {
       .catch(() => {});
     apiFetch<{ user: ApiUser }>('/api/auth/me')
       .then((res) => setUser(res.user))
-      .catch(() => setUser(null));
+      .catch(() => setUser(null))
+      .finally(() => setAuthChecked(true));
   }, [fetchProducts, fetchPaymentMethods]);
 
   const categoryCounts = useMemo(() => {
@@ -373,7 +428,10 @@ export default function App() {
         user={user}
         onOpenAuth={() => setAuthOpen(true)}
         activeView={route.view}
-        onNavigateView={navigateToStore}
+        onNavigateView={(view) => {
+          if (view === 'admin') navigateToAdmin();
+          else navigateToStore();
+        }}
         categoryCounts={categoryCounts}
         onOpenPCBuilder={() => setPcBuilderOpen(true)}
         inStockOnly={inStockOnly}
@@ -384,7 +442,31 @@ export default function App() {
       />
 
       <main>
-        {route.view === 'product' ? (
+        {route.view === 'admin' ? (
+          !authChecked ? (
+            <section className="max-w-md mx-auto px-4 py-16 text-center">
+              <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 text-sm font-semibold text-slate-600 dark:text-slate-300">
+                {lang === 'ar' ? 'جاري التحقق من الجلسة...' : 'Verifying admin session...'}
+              </div>
+            </section>
+          ) : (
+            <AdminErrorBoundary lang={lang} onBackToStore={navigateToStore}>
+              <AdminDashboard
+                lang={lang}
+                user={user}
+                products={products}
+                onRefreshProducts={fetchProducts}
+                onRefreshPaymentMethods={fetchPaymentMethods}
+                onAuthSuccess={(u, token) => {
+                  if (token) setAuthToken(token);
+                  setUser(u);
+                }}
+                onLogout={handleLogout}
+                onBackToStore={navigateToStore}
+              />
+            </AdminErrorBoundary>
+          )
+        ) : route.view === 'product' ? (
           <>
             <ProductDetailPage
               product={routeProduct}
@@ -539,7 +621,9 @@ export default function App() {
         onOpenCart={() => setCartOpen(true)}
       />
 
-      <LiveChatWidget lang={lang} user={user} openSignal={chatOpenSignal} />
+      {route.view !== 'admin' && (
+        <LiveChatWidget lang={lang} user={user} openSignal={chatOpenSignal} />
+      )}
       <OfflineIndicator lang={lang} />
     </div>
   );
