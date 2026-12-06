@@ -7,9 +7,31 @@ export type ProductCategory =
   | 'hardware'
   | 'accessories';
 
-export type PaymentMethod = 'instapay' | 'mobile_wallet' | 'cod';
-export type WalletProvider = 'vodafone_cash' | 'etisalat_cash' | 'orange_cash';
+export type PaymentMethod = 'instapay' | 'visa_mastercard' | 'cod' | (string & {});
+export type WalletProvider = string;
 export type OrderStatus = 'pending' | 'confirmed' | 'shipped' | 'delivered' | 'cancelled';
+
+export interface PaymentMethodRecord {
+  id: number;
+  code: string;
+  name_en: string;
+  name_ar: string;
+  description_en: string;
+  description_ar: string;
+  instructions_en: string;
+  instructions_ar: string;
+  account_label_en: string;
+  account_label_ar: string;
+  account_value: string;
+  icon_type: 'instapay' | 'card' | 'cod' | 'custom';
+  requires_sender_name: boolean;
+  requires_sender_phone: boolean;
+  requires_tx_ref: boolean;
+  requires_screenshot: boolean;
+  is_active: boolean;
+  sort_order: number;
+  created_at?: string;
+}
 
 export interface Product {
   id: number;
@@ -23,6 +45,7 @@ export interface Product {
   condition: 'New' | 'Used';
   model_tag: string;
   price_egp: number;
+  old_price_egp?: number;
   in_stock: boolean;
   customizable: boolean;
   image_url: string;
@@ -54,13 +77,15 @@ export interface CheckoutInput {
   address: string;
   notes?: string;
   paymentMethod: PaymentMethod;
-  walletProvider?: WalletProvider | '';
+  walletProvider?: string;
   senderPhone?: string;
   txReference?: string;
   couponCode?: string;
   paymentSenderName?: string;
   paymentSenderPhone?: string;
   paymentScreenshotUrl?: string;
+  cardLast4?: string;
+  methodConfig?: Partial<PaymentMethodRecord> | null;
 }
 
 export const SHIPPING_RATES_EGP: Record<string, number> = {
@@ -85,15 +110,39 @@ export function sanitizeText(value: unknown, maxLength = 500): string {
     .slice(0, maxLength);
 }
 
-export function isValidImageUrl(url: string): boolean {
-  if (!url) return false;
-  if (url.startsWith('/') && !url.startsWith('//')) return true;
+export function isSingleValidImageUrl(url: string): boolean {
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
   try {
-    const parsed = new URL(url);
+    const parsed = new URL(trimmed);
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';
   } catch {
     return false;
   }
+}
+
+export function getProductImages(imageUrl?: string | null): string[] {
+  if (!imageUrl || typeof imageUrl !== 'string') return [];
+  return imageUrl
+    .split(',')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0 && isSingleValidImageUrl(s));
+}
+
+export function getPrimaryProductImage(imageUrl?: string | null): string {
+  const imgs = getProductImages(imageUrl);
+  return imgs[0] || '';
+}
+
+export function isValidImageUrl(url: string): boolean {
+  if (!url || typeof url !== 'string') return false;
+  const parts = url
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (parts.length === 0) return false;
+  return parts.every((part) => isSingleValidImageUrl(part));
 }
 
 export function formatEgpPrice(amount: number): string {
@@ -125,7 +174,10 @@ export function calculateOrderTotals(
     normalizedCoupon === 'FIRST';
 
   const shippingEgp = freeShipping ? 0 : baseShipping;
-  const discountEgp = normalizedCoupon === 'BETAR5' ? Math.round(subtotalEgp * 0.05) : 0;
+  const discountEgp =
+    normalizedCoupon === 'PCZONE5' || normalizedCoupon === 'BETAR5'
+      ? Math.round(subtotalEgp * 0.05)
+      : 0;
   const totalEgp = Math.max(0, subtotalEgp - discountEgp + shippingEgp);
 
   return { subtotalEgp, shippingEgp, discountEgp, totalEgp };
@@ -160,37 +212,16 @@ export function validateCheckoutInput(
     };
   }
 
-  if (!['instapay', 'mobile_wallet', 'cod'].includes(input.paymentMethod)) {
+  const method = sanitizeText(input.paymentMethod, 40).toLowerCase();
+  if (!method || method === 'mobile_wallet') {
     return {
       valid: false,
-      errorEn: 'Please select a valid payment method.',
-      errorAr: 'يرجى اختيار طريقة دفع صحيحة.',
+      errorEn: 'Please select an active payment method (InstaPay, Visa & Mastercard, or Cash on Delivery).',
+      errorAr: 'يرجى اختيار طريقة دفع متاحة (إنستاباي، فيزا وماستركارد، أو الدفع عند الاستلام).',
     };
   }
 
-  if (input.paymentMethod === 'mobile_wallet') {
-    if (
-      !input.walletProvider ||
-      !['vodafone_cash', 'etisalat_cash', 'orange_cash'].includes(input.walletProvider)
-    ) {
-      return {
-        valid: false,
-        errorEn: 'Please choose Vodafone Cash, Etisalat Cash, or Orange Cash.',
-        errorAr: 'يرجى اختيار المحفظة: فودافون كاش أو اتصالات كاش أو أورنج كاش.',
-      };
-    }
-
-    const senderPhone = sanitizeText(input.paymentSenderPhone || input.senderPhone, 30);
-    if (!isValidEgyptianPhone(senderPhone)) {
-      return {
-        valid: false,
-        errorEn: 'Please enter a valid sender wallet mobile number (e.g. 01012345678).',
-        errorAr: 'يرجى إدخال رقم المحفظة المُحوَّل منها بشكل صحيح (مثال: 01012345678).',
-      };
-    }
-  }
-
-  if (input.paymentMethod === 'instapay') {
+  if (method === 'instapay') {
     const senderName = sanitizeText(input.paymentSenderName || input.senderPhone, 100);
     if (senderName.length < 2) {
       return {
@@ -199,6 +230,51 @@ export function validateCheckoutInput(
         errorAr: 'يرجى إدخال اسم الحساب المُحوَّل منه في إنستاباي.',
       };
     }
+  } else if (method === 'visa_mastercard') {
+    const cardHolder = sanitizeText(input.paymentSenderName, 100);
+    if (cardHolder.length < 2) {
+      return {
+        valid: false,
+        errorEn: 'Please enter the cardholder name for Visa / Mastercard payment.',
+        errorAr: 'يرجى إدخال اسم حامل البطاقة لعملية الدفع عبر فيزا / ماستركارد.',
+      };
+    }
+    const cardLast4 = sanitizeText(input.cardLast4, 10);
+    if (cardLast4 && !/^\d{4}$/.test(cardLast4)) {
+      return {
+        valid: false,
+        errorEn: 'Please enter only the last 4 digits of your card.',
+        errorAr: 'يرجى إدخال آخر 4 أرقام من البطاقة فقط.',
+      };
+    }
+  } else if (method !== 'cod' && input.methodConfig) {
+    if (input.methodConfig.requires_sender_name && sanitizeText(input.paymentSenderName, 100).length < 2) {
+      return {
+        valid: false,
+        errorEn: 'Please enter the sender / payer name.',
+        errorAr: 'يرجى إدخال اسم المحوّل أو صاحب الدفع.',
+      };
+    }
+    if (
+      input.methodConfig.requires_sender_phone &&
+      !isValidEgyptianPhone(sanitizeText(input.paymentSenderPhone || input.senderPhone, 30))
+    ) {
+      return {
+        valid: false,
+        errorEn: 'Please enter a valid sender phone number.',
+        errorAr: 'يرجى إدخال رقم هاتف محوّل صحيح.',
+      };
+    }
+    if (input.methodConfig.requires_tx_ref && sanitizeText(input.txReference, 80).length < 2) {
+      return {
+        valid: false,
+        errorEn: 'Please enter the payment transaction reference.',
+        errorAr: 'يرجى إدخال رقم مرجع العملية.',
+      };
+    }
+  } else if (method !== 'cod' && !input.methodConfig) {
+    // Allow custom payment method codes when handled dynamically, require at least one identifier if provided empty
+    return { valid: true };
   }
 
   return { valid: true };

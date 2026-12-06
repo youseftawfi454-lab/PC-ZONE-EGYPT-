@@ -25,7 +25,7 @@ import {
   validateCheckoutInput,
   type OrderStatus,
   type PaymentMethod,
-  type WalletProvider,
+  type PaymentMethodRecord,
 } from '../shared/catalogLogic.ts';
 import {
   estimateHardwareBenchmark,
@@ -87,13 +87,254 @@ export function createApiRouter(): express.Router {
     }
   });
 
-  router.get('/payment-config', (_req, res) => {
-    res.json({
-      instapayHandle: process.env.INSTAPAY_HANDLE || 'betarstore@instapay',
-      vodafoneCashNumber: process.env.VODAFONE_CASH_NUMBER || '01009988776',
-      etisalatCashNumber: process.env.ETISALAT_CASH_NUMBER || '01119988776',
-      orangeCashNumber: process.env.ORANGE_CASH_NUMBER || '01229988776',
-    });
+  router.get('/payment-config', async (_req, res) => {
+    try {
+      const pool = getPool();
+      const instapayRes = await pool.query<{ account_value: string }>(
+        "SELECT account_value FROM payment_methods WHERE LOWER(code) = 'instapay' AND is_active = true LIMIT 1"
+      );
+      const dbHandle = instapayRes.rows[0]?.account_value?.trim();
+      res.json({
+        instapayHandle: dbHandle || process.env.INSTAPAY_HANDLE || 'pczonestore@instapay',
+      });
+    } catch {
+      res.json({
+        instapayHandle: process.env.INSTAPAY_HANDLE || 'pczonestore@instapay',
+      });
+    }
+  });
+
+  // ==================== PAYMENT METHODS ====================
+
+  router.get('/payment-methods', async (_req, res) => {
+    try {
+      const pool = getPool();
+      const result = await pool.query<PaymentMethodRecord>(
+        `SELECT * FROM payment_methods
+         WHERE is_active = true AND LOWER(code) <> 'mobile_wallet'
+         ORDER BY sort_order ASC, id ASC`
+      );
+      res.json({ paymentMethods: result.rows });
+    } catch (error) {
+      console.error('List active payment methods failed:', error);
+      res.status(500).json({ error: 'Failed to load payment methods' });
+    }
+  });
+
+  router.get('/admin/payment-methods', requireStaffOrAdmin, async (_req, res) => {
+    try {
+      const pool = getPool();
+      const result = await pool.query<PaymentMethodRecord>(
+        `SELECT * FROM payment_methods
+         WHERE LOWER(code) <> 'mobile_wallet'
+         ORDER BY sort_order ASC, id ASC`
+      );
+      res.json({ paymentMethods: result.rows });
+    } catch (error) {
+      console.error('List admin payment methods failed:', error);
+      res.status(500).json({ error: 'Failed to load payment methods' });
+    }
+  });
+
+  router.post('/admin/payment-methods', requireStaffOrAdmin, async (req, res) => {
+    try {
+      const rawCode = sanitizeText(req.body?.code, 40)
+        .toLowerCase()
+        .replace(/[^a-z0-9_]+/g, '_')
+        .replace(/^_+|_+$/g, '');
+      const name_en = sanitizeText(req.body?.name_en, 120);
+      const name_ar = sanitizeText(req.body?.name_ar, 120) || name_en;
+      const description_en = sanitizeText(req.body?.description_en, 240);
+      const description_ar = sanitizeText(req.body?.description_ar, 240) || description_en;
+      const instructions_en = sanitizeText(req.body?.instructions_en, 600);
+      const instructions_ar = sanitizeText(req.body?.instructions_ar, 600) || instructions_en;
+      const account_label_en = sanitizeText(req.body?.account_label_en, 120);
+      const account_label_ar = sanitizeText(req.body?.account_label_ar, 120) || account_label_en;
+      const account_value = sanitizeText(req.body?.account_value, 200);
+      const rawIcon = sanitizeText(req.body?.icon_type, 20);
+      const icon_type = ['instapay', 'card', 'cod', 'custom'].includes(rawIcon) ? rawIcon : 'custom';
+      const requires_sender_name = Boolean(req.body?.requires_sender_name);
+      const requires_sender_phone = Boolean(req.body?.requires_sender_phone);
+      const requires_tx_ref = Boolean(req.body?.requires_tx_ref);
+      const requires_screenshot = Boolean(req.body?.requires_screenshot);
+      const is_active = req.body?.is_active !== false;
+      const sort_order = Math.max(0, Math.min(999, Math.round(Number(req.body?.sort_order ?? 10))));
+
+      if (!rawCode || rawCode === 'mobile_wallet') {
+        res.status(400).json({ error: 'Valid unique payment method code is required.' });
+        return;
+      }
+      if (!name_en) {
+        res.status(400).json({ error: 'Payment method name is required.' });
+        return;
+      }
+
+      const pool = getPool();
+      const existing = await pool.query<{ id: number }>(
+        'SELECT id FROM payment_methods WHERE LOWER(code) = $1',
+        [rawCode]
+      );
+      if (existing.rows.length > 0) {
+        res.status(409).json({ error: 'A payment method with this code already exists.' });
+        return;
+      }
+
+      const inserted = await pool.query<PaymentMethodRecord>(
+        `INSERT INTO payment_methods (
+          code, name_en, name_ar, description_en, description_ar,
+          instructions_en, instructions_ar, account_label_en, account_label_ar,
+          account_value, icon_type, requires_sender_name, requires_sender_phone,
+          requires_tx_ref, requires_screenshot, is_active, sort_order
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+        RETURNING *`,
+        [
+          rawCode,
+          name_en,
+          name_ar,
+          description_en,
+          description_ar,
+          instructions_en,
+          instructions_ar,
+          account_label_en,
+          account_label_ar,
+          account_value,
+          icon_type,
+          requires_sender_name,
+          requires_sender_phone,
+          requires_tx_ref,
+          requires_screenshot,
+          is_active,
+          sort_order,
+        ]
+      );
+
+      res.status(201).json({ paymentMethod: inserted.rows[0] });
+    } catch (error) {
+      console.error('Create payment method failed:', error);
+      res.status(500).json({ error: 'Failed to create payment method' });
+    }
+  });
+
+  const updatePaymentMethodHandler: express.RequestHandler = async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ error: 'Invalid payment method ID' });
+        return;
+      }
+
+      const pool = getPool();
+      const existingRes = await pool.query<PaymentMethodRecord>(
+        'SELECT * FROM payment_methods WHERE id = $1',
+        [id]
+      );
+      if (existingRes.rows.length === 0) {
+        res.status(404).json({ error: 'Payment method not found' });
+        return;
+      }
+
+      const cur = existingRes.rows[0];
+      const name_en = req.body?.name_en !== undefined ? sanitizeText(req.body.name_en, 120) || cur.name_en : cur.name_en;
+      const name_ar = req.body?.name_ar !== undefined ? sanitizeText(req.body.name_ar, 120) || cur.name_ar : cur.name_ar;
+      const description_en =
+        req.body?.description_en !== undefined ? sanitizeText(req.body.description_en, 240) : cur.description_en;
+      const description_ar =
+        req.body?.description_ar !== undefined ? sanitizeText(req.body.description_ar, 240) : cur.description_ar;
+      const instructions_en =
+        req.body?.instructions_en !== undefined ? sanitizeText(req.body.instructions_en, 600) : cur.instructions_en;
+      const instructions_ar =
+        req.body?.instructions_ar !== undefined ? sanitizeText(req.body.instructions_ar, 600) : cur.instructions_ar;
+      const account_label_en =
+        req.body?.account_label_en !== undefined ? sanitizeText(req.body.account_label_en, 120) : cur.account_label_en;
+      const account_label_ar =
+        req.body?.account_label_ar !== undefined ? sanitizeText(req.body.account_label_ar, 120) : cur.account_label_ar;
+      const account_value =
+        req.body?.account_value !== undefined ? sanitizeText(req.body.account_value, 200) : cur.account_value;
+      const rawIcon = req.body?.icon_type !== undefined ? sanitizeText(req.body.icon_type, 20) : cur.icon_type;
+      const icon_type = ['instapay', 'card', 'cod', 'custom'].includes(rawIcon) ? rawIcon : cur.icon_type;
+      const requires_sender_name =
+        typeof req.body?.requires_sender_name === 'boolean'
+          ? req.body.requires_sender_name
+          : cur.requires_sender_name;
+      const requires_sender_phone =
+        typeof req.body?.requires_sender_phone === 'boolean'
+          ? req.body.requires_sender_phone
+          : cur.requires_sender_phone;
+      const requires_tx_ref =
+        typeof req.body?.requires_tx_ref === 'boolean' ? req.body.requires_tx_ref : cur.requires_tx_ref;
+      const requires_screenshot =
+        typeof req.body?.requires_screenshot === 'boolean' ? req.body.requires_screenshot : cur.requires_screenshot;
+      const is_active = typeof req.body?.is_active === 'boolean' ? req.body.is_active : cur.is_active;
+      const sort_order =
+        req.body?.sort_order !== undefined
+          ? Math.max(0, Math.min(999, Math.round(Number(req.body.sort_order) || 0)))
+          : cur.sort_order;
+
+      const updated = await pool.query<PaymentMethodRecord>(
+        `UPDATE payment_methods
+         SET name_en = $1, name_ar = $2, description_en = $3, description_ar = $4,
+             instructions_en = $5, instructions_ar = $6, account_label_en = $7, account_label_ar = $8,
+             account_value = $9, icon_type = $10, requires_sender_name = $11, requires_sender_phone = $12,
+             requires_tx_ref = $13, requires_screenshot = $14, is_active = $15, sort_order = $16
+         WHERE id = $17
+         RETURNING *`,
+        [
+          name_en,
+          name_ar,
+          description_en,
+          description_ar,
+          instructions_en,
+          instructions_ar,
+          account_label_en,
+          account_label_ar,
+          account_value,
+          icon_type,
+          requires_sender_name,
+          requires_sender_phone,
+          requires_tx_ref,
+          requires_screenshot,
+          is_active,
+          sort_order,
+          id,
+        ]
+      );
+
+      res.json({ paymentMethod: updated.rows[0] });
+    } catch (error) {
+      console.error('Update payment method failed:', error);
+      res.status(500).json({ error: 'Failed to update payment method' });
+    }
+  };
+
+  router.patch('/admin/payment-methods/:id', requireStaffOrAdmin, updatePaymentMethodHandler);
+  router.put('/admin/payment-methods/:id', requireStaffOrAdmin, updatePaymentMethodHandler);
+
+  router.delete('/admin/payment-methods/:id', requireStaffOrAdmin, async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ error: 'Invalid payment method ID' });
+        return;
+      }
+      const pool = getPool();
+      const target = await pool.query<{ id: number; code: string }>(
+        'SELECT id, code FROM payment_methods WHERE id = $1',
+        [id]
+      );
+      if (target.rows.length === 0) {
+        res.status(404).json({ error: 'Payment method not found' });
+        return;
+      }
+      if (target.rows[0].code.toLowerCase() === 'cod') {
+        res.status(403).json({ error: 'Cash on Delivery cannot be deleted (you can toggle it inactive instead).' });
+        return;
+      }
+      await pool.query('DELETE FROM payment_methods WHERE id = $1', [id]);
+      res.json({ ok: true, deletedId: id });
+    } catch (error) {
+      console.error('Delete payment method failed:', error);
+      res.status(500).json({ error: 'Failed to delete payment method' });
+    }
   });
 
   // ==================== AUTH ====================
@@ -645,7 +886,7 @@ export function createApiRouter(): express.Router {
     }
   });
 
-  router.post('/admin/products', requireStaffOrAdmin, async (req, res) => {
+  const createProductHandler: express.RequestHandler = async (req, res) => {
     try {
       const name_en = sanitizeText(req.body?.name_en, 240);
       const name_ar = sanitizeText(req.body?.name_ar, 240) || name_en;
@@ -659,9 +900,14 @@ export function createApiRouter(): express.Router {
       const in_stock = req.body?.in_stock !== false;
       const customizable = Boolean(req.body?.customizable);
       const featured = Boolean(req.body?.featured);
-      const rawImageUrl = sanitizeText(req.body?.image_url, 500);
-      const image_url = isValidImageUrl(rawImageUrl)
-        ? rawImageUrl
+      const hasExplicitImageUrl = req.body?.image_url !== undefined;
+      const rawImageUrl = sanitizeText(req.body?.image_url, 2000);
+      const image_url = hasExplicitImageUrl
+        ? rawImageUrl === ''
+          ? ''
+          : isValidImageUrl(rawImageUrl)
+            ? rawImageUrl
+            : '/src/assets/images/gaming_laptop_studio_1796425693713.jpg'
         : '/src/assets/images/gaming_laptop_studio_1796425693713.jpg';
       const sku =
         sanitizeText(req.body?.sku, 40) ||
@@ -744,9 +990,9 @@ export function createApiRouter(): express.Router {
       }
       res.status(500).json({ error: 'Failed to create product' });
     }
-  });
+  };
 
-  router.patch('/admin/products/:id', requireStaffOrAdmin, async (req, res) => {
+  const updateProductHandler: express.RequestHandler = async (req, res) => {
     try {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
@@ -784,9 +1030,17 @@ export function createApiRouter(): express.Router {
         req.body?.condition === 'Used' || req.body?.condition === 'New'
           ? req.body.condition
           : current.condition;
-      const rawImageUrl =
-        req.body?.image_url !== undefined ? sanitizeText(req.body.image_url, 500) : current.image_url;
-      const image_url = isValidImageUrl(rawImageUrl) ? rawImageUrl : current.image_url;
+      const hasExplicitImageUrl = req.body?.image_url !== undefined;
+      const rawImageUrl = hasExplicitImageUrl
+        ? sanitizeText(req.body?.image_url, 2000)
+        : current.image_url;
+      const image_url = hasExplicitImageUrl
+        ? rawImageUrl === ''
+          ? ''
+          : isValidImageUrl(rawImageUrl)
+            ? rawImageUrl
+            : current.image_url
+        : current.image_url;
 
       const cpu = req.body?.cpu !== undefined ? sanitizeText(req.body.cpu, 120) : current.cpu;
       const gpu = req.body?.gpu !== undefined ? sanitizeText(req.body.gpu, 120) : current.gpu;
@@ -880,9 +1134,9 @@ export function createApiRouter(): express.Router {
       console.error('Update product failed:', error);
       res.status(500).json({ error: 'Failed to update product' });
     }
-  });
+  };
 
-  router.delete('/admin/products/:id', requireStaffOrAdmin, async (req, res) => {
+  const deleteProductHandler: express.RequestHandler = async (req, res) => {
     try {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
@@ -900,7 +1154,18 @@ export function createApiRouter(): express.Router {
       console.error('Delete product failed:', error);
       res.status(500).json({ error: 'Failed to delete product' });
     }
-  });
+  };
+
+  router.post('/admin/products', requireStaffOrAdmin, createProductHandler);
+  router.patch('/admin/products/:id', requireStaffOrAdmin, updateProductHandler);
+  router.put('/admin/products/:id', requireStaffOrAdmin, updateProductHandler);
+  router.delete('/admin/products/:id', requireStaffOrAdmin, deleteProductHandler);
+
+  // Direct REST parity endpoints on /api/products
+  router.post('/products', requireStaffOrAdmin, createProductHandler);
+  router.patch('/products/:id', requireStaffOrAdmin, updateProductHandler);
+  router.put('/products/:id', requireStaffOrAdmin, updateProductHandler);
+  router.delete('/products/:id', requireStaffOrAdmin, deleteProductHandler);
 
   // ==================== ORDERS ====================
 
@@ -918,14 +1183,44 @@ export function createApiRouter(): express.Router {
       const city = sanitizeText(req.body?.city, 60) || 'Cairo';
       const address = sanitizeText(req.body?.address, 300);
       const notes = sanitizeText(req.body?.notes, 400);
-      const paymentMethod = sanitizeText(req.body?.paymentMethod, 40) as PaymentMethod;
-      const walletProvider = sanitizeText(req.body?.walletProvider, 40) as WalletProvider | '';
+      const paymentMethod = sanitizeText(req.body?.paymentMethod, 40).toLowerCase() as PaymentMethod;
       const paymentSenderName = sanitizeText(req.body?.paymentSenderName, 120);
       const paymentSenderPhone = sanitizeText(req.body?.paymentSenderPhone, 30);
       const paymentScreenshotUrl = sanitizeText(req.body?.paymentScreenshotUrl, 500);
       const senderPhone = sanitizeText(req.body?.senderPhone || req.body?.paymentSenderPhone, 30);
-      const txReference = sanitizeText(req.body?.txReference, 80);
+      const rawCardLast4 = sanitizeText(req.body?.cardLast4, 10);
+      const cardLast4 = rawCardLast4.replace(/\D/g, '').slice(-4);
+      const txReferenceInput = sanitizeText(req.body?.txReference, 80);
       const couponCode = sanitizeText(req.body?.couponCode, 32);
+
+      // Reject mobile_wallet outright and never accept full PAN/CVV fields
+      if (paymentMethod === 'mobile_wallet') {
+        res.status(400).json({
+          error: 'Mobile Wallets have been replaced with InstaPay, Visa & Mastercard, and Cash on Delivery.',
+          errorAr: 'تم استبدال المحافظ الإلكترونية بـ إنستاباي، فيزا وماستركارد، والدفع عند الاستلام.',
+        });
+        return;
+      }
+      if (req.body?.cardNumber || req.body?.cvv || req.body?.cardCvv) {
+        res.status(400).json({
+          error: 'Full card numbers and CVV codes must never be sent or stored. Provide only cardholder name and optional last 4 digits.',
+        });
+        return;
+      }
+
+      const pool = getPool();
+      const methodRes = await pool.query<PaymentMethodRecord>(
+        'SELECT * FROM payment_methods WHERE LOWER(code) = $1 LIMIT 1',
+        [paymentMethod]
+      );
+      const methodConfig = methodRes.rows[0] || null;
+      if (methodConfig && !methodConfig.is_active) {
+        res.status(400).json({
+          error: 'This payment method is currently disabled. Please choose an active payment method.',
+          errorAr: 'طريقة الدفع المختارة غير متاحة حالياً. يرجى اختيار طريقة دفع أخرى.',
+        });
+        return;
+      }
 
       const validation = validateCheckoutInput({
         customerName,
@@ -935,13 +1230,14 @@ export function createApiRouter(): express.Router {
         address,
         notes,
         paymentMethod,
-        walletProvider,
         senderPhone,
-        txReference,
+        txReference: txReferenceInput,
         couponCode,
         paymentSenderName,
         paymentSenderPhone,
         paymentScreenshotUrl,
+        cardLast4: rawCardLast4,
+        methodConfig,
       });
 
       if (!validation.valid) {
@@ -949,7 +1245,6 @@ export function createApiRouter(): express.Router {
         return;
       }
 
-      const pool = getPool();
       const resolvedItems: Array<{
         productId: number;
         nameEn: string;
@@ -1008,7 +1303,13 @@ export function createApiRouter(): express.Router {
       }
 
       const totals = calculateOrderTotals(resolvedItems, city, couponCode);
-      const orderCode = `BS-${Date.now().toString().slice(-6)}-${crypto.randomInt(100, 999)}`;
+      const orderCode = `PZ-${Date.now().toString().slice(-6)}-${crypto.randomInt(100, 999)}`;
+      const storedTxReference =
+        paymentMethod === 'visa_mastercard'
+          ? [cardLast4 ? `CARD ****${cardLast4}` : 'VISA/MASTERCARD', txReferenceInput]
+              .filter(Boolean)
+              .join(' · ')
+          : txReferenceInput;
 
       const orderInsert = await pool.query(
         `INSERT INTO orders (
@@ -1028,9 +1329,9 @@ export function createApiRouter(): express.Router {
           address,
           notes,
           paymentMethod,
-          paymentMethod === 'mobile_wallet' ? walletProvider : '',
+          paymentMethod === 'visa_mastercard' ? (cardLast4 ? `****${cardLast4}` : 'VISA/MC') : '',
           paymentSenderPhone || senderPhone,
-          txReference,
+          storedTxReference,
           totals.subtotalEgp,
           totals.shippingEgp,
           totals.totalEgp,
@@ -1293,7 +1594,7 @@ export function createApiRouter(): express.Router {
 
       const senderName =
         requestedSenderType === 'staff'
-          ? sanitizeText(req.body?.senderName, 80) || req.authUser?.name || 'PC Zone Egypt Support'
+          ? sanitizeText(req.body?.senderName, 80) || req.authUser?.name || 'PC Zone Store Support'
           : customerName;
 
       const msgInsert = await pool.query(
@@ -1515,6 +1816,17 @@ export function createApiRouter(): express.Router {
       console.error('Payment proof upload failed:', error);
       res.status(500).json({ error: error.message || 'Payment proof upload failed' });
     }
+  });
+
+  // Return JSON error for multer/body validation errors instead of HTML 500
+  router.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (err) {
+      console.error('API router error:', err);
+      const status = typeof err.status === 'number' ? err.status : 400;
+      res.status(status).json({ error: err.message || 'Request failed' });
+      return;
+    }
+    next();
   });
 
   // Catch-all JSON 404 for unknown /api/* endpoints (critical routing order!)

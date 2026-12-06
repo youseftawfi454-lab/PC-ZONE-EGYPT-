@@ -1,118 +1,225 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, ShoppingBag } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, Cpu, Layers } from 'lucide-react';
 import { CATEGORIES, TEXT, type Lang } from '../i18n/translations.ts';
-import type { ProductCategory } from '../shared/catalogLogic.ts';
+import { formatEgpPrice, type Product, type ProductCategory } from '../shared/catalogLogic.ts';
 
 interface HeroSectionProps {
   lang: Lang;
   onSelectCategory: (cat: ProductCategory | 'all') => void;
+  products?: Product[];
+  onOpenPCBuilder?: (tier?: 'entry' | 'mid' | 'pro') => void;
 }
 
 const HERO_SLIDES = [
   {
-    id: 'business',
+    id: 'rtx',
     category: 'laptops' as ProductCategory,
-    gradient: 'from-blue-700 via-blue-600 to-indigo-700',
-    kickerEn: 'BUSINESS',
-    kickerAr: 'أجهزة الأعمال',
-    titleEn: 'LAPTOP COLLECTION',
-    titleAr: 'تشكيلة لابتوب الأعمال',
-    subEn: 'Enterprise Dell Latitude & ThinkPad · Tested & Warranted',
-    subAr: 'أجهزة Dell و Lenovo للشركات والبرمجة بضمان معتمد',
-    image: '/src/assets/images/business_laptop_studio_1796425694502.jpg',
-    badgeEn: 'Warranty Included',
-    badgeAr: 'ضمان حقيقي',
+    gradient: 'from-[#164e18] via-[#2b7a19] to-[#0f2b12]',
+    ctaClass: 'bg-[#76b900] hover:bg-[#84cc16] text-slate-950',
+    kickerEn: 'GEFORCE RTX WEEK',
+    kickerAr: 'عروض كروت ولابتوب RTX',
+    titleEn: 'Get the ultimate upgrade.',
+    titleAr: 'ارتقِ بأداء جهازك لأقصى مستوى',
+    subEn: 'Gaming & Business Laptops · GeForce RTX Series · Fast Egypt Delivery',
+    subAr: 'أحدث لابتوبات الألعاب والأعمال وكروت RTX بضمان حقيقي في مصر',
+    image: '/src/assets/images/gaming_laptop_studio_1796425693713.jpg',
+    badgeEn: 'See All Deals',
+    badgeAr: 'عرض جميع العروض',
   },
   {
-    id: 'gaming',
-    category: 'laptops' as ProductCategory,
-    gradient: 'from-purple-950 via-purple-800 to-indigo-900',
-    kickerEn: 'RTX 50 SERIES',
-    kickerAr: 'أقوى أداء للألعاب',
-    titleEn: 'GAMING LAPTOPS',
-    titleAr: 'لابتوب الألعاب الاحترافية',
-    subEn: 'Lenovo LOQ & ASUS ROG Strix G16 · 144Hz–165Hz IPS Displays',
-    subAr: 'Lenovo LOQ و ASUS ROG Strix بشاشات 165Hz وكروت RTX',
-    image: '/src/assets/images/gaming_laptop_studio_1796425693713.jpg',
-    badgeEn: 'NEW ARRIVALS',
-    badgeAr: 'وصل حديثاً',
+    id: 'frames',
+    category: 'hardware' as ProductCategory,
+    gradient: 'from-[#e11d48] via-[#be123c] to-[#0a0f1a]',
+    ctaClass: 'bg-[#76b900] hover:bg-[#84cc16] text-slate-950',
+    kickerEn: 'FRAMES WIN GAMES',
+    kickerAr: 'سلسلة GeForce RTX 50',
+    titleEn: 'RTX 50 Series & Pro GPUs',
+    titleAr: 'سلسلة كروت الشاشة RTX وتقنيات الأداء',
+    subEn: 'Next-Gen Graphics Cards, NVMe Storage & High-Refresh Gaming Monitors',
+    subAr: 'أقوى كروت الشاشة ووحدات التخزين والشاشات الاحترافية بأفضل سعر في مصر',
+    image: '/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg',
+    badgeEn: 'Explore Hardware',
+    badgeAr: 'اعرف المزيد',
   },
   {
     id: 'desktops',
     category: 'desktops' as ProductCategory,
-    gradient: 'from-violet-700 via-purple-700 to-fuchsia-700',
-    kickerEn: 'COMPUTER',
-    kickerAr: 'كمبيوتر مكتبي',
-    titleEn: 'DESKTOP COLLECTION',
-    titleAr: 'أجهزة الديسكتوب والوركستيشن',
-    subEn: 'ThinkCentre, OptiPlex & HP Z Workstations · Custom RAM & SSD',
-    subAr: 'تجميعات ديسكتوب ووركستيشن قابلة للتخصيص حسب احتياجك',
+    gradient: 'from-[#162A45] via-[#1D3557] to-[#0099E5]',
+    ctaClass: 'bg-white hover:bg-sky-50 text-[#162A45]',
+    kickerEn: 'CUSTOM PC BUNDLES',
+    kickerAr: 'تجميعات كمبيوتر متكاملة',
+    titleEn: 'ThinkCentre, OptiPlex & Workstations',
+    titleAr: 'تجميعات الديسكتوب والوركستيشن',
+    subEn: 'Upgradable RAM & NVMe SSD · Tested for Gaming, CAD & AI Workloads',
+    subAr: 'تجميعات قابلة للتخصيص والترقية للمصممين والألعاب والشركات',
     image: '/src/assets/images/desktop_tower_studio_1796425694716.jpg',
-    badgeEn: 'Custom Upgrades',
-    badgeAr: 'تخصيص فوري',
+    badgeEn: 'Shop Bundles',
+    badgeAr: 'تصفح التجميعات',
   },
 ];
 
-export const HeroSection: React.FC<HeroSectionProps> = ({ lang, onSelectCategory }) => {
+export const InvertedSectionHeader: React.FC<{
+  title: string;
+  leftSlot?: React.ReactNode;
+  rightSlot?: React.ReactNode;
+}> = ({ title, leftSlot, rightSlot }) => {
+  return (
+    <div className="relative flex items-start justify-between gap-2 px-4 sm:px-7 pt-0 pb-5 min-h-[60px]">
+      <div className="pt-3.5 shrink-0 z-10">{leftSlot}</div>
+
+      {/* Centered White Inverted-Tab Header Cutout */}
+      <div className="relative mx-auto -mt-px bg-[#F4F7FA] dark:bg-[#09111e] rounded-b-[26px] px-6 sm:px-10 py-2.5 sm:py-3 shadow-xs">
+        {/* Left Concave Fillet */}
+        <svg
+          className="w-5 h-5 absolute -left-5 top-0 text-[#F4F7FA] dark:text-[#09111e] pointer-events-none"
+          viewBox="0 0 20 20"
+          fill="currentColor"
+          aria-hidden="true"
+        >
+          <path d="M0 0 L20 0 L20 20 A20 20 0 0 0 0 0 Z" />
+        </svg>
+
+        {/* Right Concave Fillet */}
+        <svg
+          className="w-5 h-5 absolute -right-5 top-0 text-[#F4F7FA] dark:text-[#09111e] pointer-events-none"
+          viewBox="0 0 20 20"
+          fill="currentColor"
+          aria-hidden="true"
+        >
+          <path d="M0 0 L20 0 A20 20 0 0 0 0 20 Z" />
+        </svg>
+
+        <h2 className="text-base sm:text-xl font-extrabold tracking-wide text-[#0099E5] dark:text-[#38bdf8] whitespace-nowrap">
+          {title}
+        </h2>
+      </div>
+
+      <div className="pt-3 shrink-0 z-10">{rightSlot}</div>
+    </div>
+  );
+};
+
+export const HeroSection: React.FC<HeroSectionProps> = ({
+  lang,
+  onSelectCategory,
+  products = [],
+  onOpenPCBuilder,
+}) => {
   const t = TEXT[lang];
   const [slideIdx, setSlideIdx] = useState(0);
   const categoryScrollRef = useRef<HTMLDivElement | null>(null);
+  const buildsScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
       setSlideIdx((prev) => (prev + 1) % HERO_SLIDES.length);
-    }, 5500);
+    }, 6000);
     return () => window.clearInterval(timer);
   }, []);
 
   const currentSlide = HERO_SLIDES[slideIdx];
 
-  const scrollCategories = (dir: 'prev' | 'next') => {
-    const el = categoryScrollRef.current;
+  const scrollRow = (ref: React.RefObject<HTMLDivElement | null>, dir: 'prev' | 'next') => {
+    const el = ref.current;
     if (!el) return;
-    const step = 280;
+    const step = 300;
     const isRtl = lang === 'ar';
     const delta = dir === 'next' ? (isRtl ? -step : step) : isRtl ? step : -step;
     el.scrollBy({ left: delta, behavior: 'smooth' });
   };
 
+  const buildTiers = useMemo(() => {
+    const hardwareCount = products.filter((p) => p.category === 'hardware').length;
+    const desktopPrices = products
+      .filter((p) => p.category === 'desktops' || p.category === 'workstations' || p.category === 'hardware')
+      .map((p) => p.price_egp)
+      .filter((n) => n > 0)
+      .sort((a, b) => a - b);
+
+    const entryStart = desktopPrices[0] ? Math.max(12500, desktopPrices[0] * 3) : 32050;
+    const midStart = Math.round(entryStart * 1.48);
+    const proStart = Math.round(entryStart * 2.25);
+
+    return [
+      {
+        id: 'mid' as const,
+        badgeEn: 'MID RANGE BUILD',
+        badgeAr: 'تجميعة فئة متوسطة',
+        titleEn: 'LGA1851 Mid Range',
+        titleAr: 'تجميعة RTX قوية للألعاب 2K والمونتاج',
+        count: Math.max(hardwareCount + 6, 18),
+        startingPrice: midStart,
+        gradient: 'from-[#090d16] via-[#1b1035] to-[#162A45]',
+        chips: ['Intel LGA1851', 'RAM DDR5', 'GeForce RTX'],
+      },
+      {
+        id: 'entry' as const,
+        badgeEn: 'ENTRY LEVEL BUILD',
+        badgeAr: 'تجميعة اقتصادية',
+        titleEn: 'AMD AM5 APU',
+        titleAr: 'تجميعة Ryzen & Core i5 للألعاب والعمل',
+        count: Math.max(hardwareCount, 12),
+        startingPrice: entryStart,
+        gradient: 'from-[#0b0f19] via-[#1c132d] to-[#0f172a]',
+        chips: ['Ryzen AM5', 'RAM DDR5', 'NVMe SSD'],
+      },
+      {
+        id: 'pro' as const,
+        badgeEn: 'HIGH END BUILD',
+        badgeAr: 'تجميعة احترافية',
+        titleEn: 'Creator & 4K Flagship Build',
+        titleAr: 'وركستيشن للتصميم والذكاء الاصطناعي 4K',
+        count: Math.max(products.length, 24),
+        startingPrice: proStart,
+        gradient: 'from-[#081221] via-[#162A45] to-[#005f99]',
+        chips: ['Core Ultra / R9', 'RTX 5070+', '64GB RAM'],
+      },
+    ];
+  }, [products]);
+
   return (
-    <section className="max-w-7xl mx-auto px-4 sm:px-6 pt-4 pb-6 space-y-8">
-      {/* Main Hero Promo Carousel */}
+    <section className="max-w-7xl mx-auto px-3 sm:px-6 pt-1 pb-6 space-y-8 sm:space-y-10">
+      {/* 1. Hero Promo Slider (Sigma rounded-2xl style with circular < > arrows) */}
       <div
-        className={`relative rounded-3xl overflow-hidden bg-gradient-to-br ${currentSlide.gradient} text-white shadow-md`}
+        className={`relative rounded-2xl sm:rounded-3xl overflow-hidden bg-gradient-to-br ${currentSlide.gradient} text-white shadow-lg`}
       >
-        <div className="grid grid-cols-1 md:grid-cols-12 items-center gap-6 px-5 py-7 sm:px-16 sm:py-10 min-h-[240px] md:min-h-[300px]">
+        <div className="grid grid-cols-1 md:grid-cols-12 items-center gap-6 px-14 py-8 sm:px-20 sm:py-11 min-h-[270px] md:min-h-[340px]">
           <div className="md:col-span-7 space-y-3 text-start">
-            <div className="inline-flex items-center gap-2 text-xs font-bold tracking-wider uppercase text-white/90 bg-white/15 px-3 py-1 rounded-lg">
-              <ShoppingBag className="w-3.5 h-3.5 text-amber-300" />
-              <span>{lang === 'ar' ? currentSlide.kickerAr : currentSlide.kickerEn}</span>
-            </div>
+            <span className="inline-block text-xs font-extrabold tracking-widest uppercase text-white/85">
+              {lang === 'ar' ? currentSlide.kickerAr : currentSlide.kickerEn}
+            </span>
 
             <h1 className="text-2xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight leading-tight text-balance">
               {lang === 'ar' ? currentSlide.titleAr : currentSlide.titleEn}
             </h1>
 
-            <p className="text-sm sm:text-base text-white/85 max-w-xl">
+            <p className="text-sm sm:text-base text-white/90 max-w-xl">
               {lang === 'ar' ? currentSlide.subAr : currentSlide.subEn}
             </p>
 
-            <div className="pt-2 flex items-center gap-3">
+            <div className="pt-2 flex items-center flex-wrap gap-3">
               <button
                 type="button"
                 onClick={() => onSelectCategory(currentSlide.category)}
-                className="px-5 py-2.5 rounded-xl bg-white text-purple-900 font-bold text-sm hover:bg-slate-100 transition-colors shadow-sm cursor-pointer"
+                className={`px-5 py-2.5 rounded-lg font-extrabold text-sm transition-colors shadow-sm cursor-pointer ${currentSlide.ctaClass}`}
               >
-                {lang === 'ar' ? 'تسوق الآن' : 'Shop Collection'}
-              </button>
-              <span className="text-xs font-semibold text-white/90">
                 {lang === 'ar' ? currentSlide.badgeAr : currentSlide.badgeEn}
-              </span>
+              </button>
+              {onOpenPCBuilder && (
+                <button
+                  type="button"
+                  onClick={() => onOpenPCBuilder()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-white/15 hover:bg-white/25 text-white font-bold text-sm border border-white/25 transition-colors cursor-pointer"
+                >
+                  <Cpu className="w-4 h-4" />
+                  <span>{t.buildYourPc}</span>
+                </button>
+              )}
             </div>
           </div>
 
           <div className="md:col-span-5 flex justify-center">
-            <div className="bg-white rounded-2xl p-3 sm:p-4 shadow-lg w-full max-w-[300px] aspect-[4/3] flex items-center justify-center overflow-hidden">
+            <div className="bg-white rounded-2xl p-3 sm:p-4 shadow-xl w-full max-w-[320px] aspect-[4/3] flex items-center justify-center overflow-hidden">
               <img
                 src={currentSlide.image}
                 alt={lang === 'ar' ? currentSlide.titleAr : currentSlide.titleEn}
@@ -123,12 +230,12 @@ export const HeroSection: React.FC<HeroSectionProps> = ({ lang, onSelectCategory
           </div>
         </div>
 
-        {/* Carousel Prev / Next */}
+        {/* Circular Translucent White Left/Right Navigation Arrows */}
         <button
           type="button"
           onClick={() => setSlideIdx((prev) => (prev - 1 + HERO_SLIDES.length) % HERO_SLIDES.length)}
           aria-label={lang === 'ar' ? 'الشريحة السابقة' : 'Previous slide'}
-          className="hidden sm:flex absolute top-1/2 -translate-y-1/2 start-3 w-9 h-9 rounded-full bg-white/20 hover:bg-white/35 text-white items-center justify-center backdrop-blur-xs transition-colors cursor-pointer"
+          className="flex absolute top-1/2 -translate-y-1/2 start-2.5 sm:start-4 w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/90 hover:bg-white text-[#162A45] items-center justify-center shadow-md transition-colors cursor-pointer"
         >
           {lang === 'ar' ? <ChevronRight className="w-5 h-5" /> : <ChevronLeft className="w-5 h-5" />}
         </button>
@@ -136,12 +243,11 @@ export const HeroSection: React.FC<HeroSectionProps> = ({ lang, onSelectCategory
           type="button"
           onClick={() => setSlideIdx((prev) => (prev + 1) % HERO_SLIDES.length)}
           aria-label={lang === 'ar' ? 'الشريحة التالية' : 'Next slide'}
-          className="hidden sm:flex absolute top-1/2 -translate-y-1/2 end-3 w-9 h-9 rounded-full bg-white/20 hover:bg-white/35 text-white items-center justify-center backdrop-blur-xs transition-colors cursor-pointer"
+          className="flex absolute top-1/2 -translate-y-1/2 end-2.5 sm:end-4 w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/90 hover:bg-white text-[#162A45] items-center justify-center shadow-md transition-colors cursor-pointer"
         >
           {lang === 'ar' ? <ChevronLeft className="w-5 h-5" /> : <ChevronRight className="w-5 h-5" />}
         </button>
 
-        {/* Pill Pagination Dots */}
         <div className="flex items-center justify-center gap-2 pb-4">
           {HERO_SLIDES.map((s, idx) => (
             <button
@@ -150,54 +256,140 @@ export const HeroSection: React.FC<HeroSectionProps> = ({ lang, onSelectCategory
               onClick={() => setSlideIdx(idx)}
               aria-label={`Slide ${idx + 1}`}
               className={`h-2 rounded-full transition-all cursor-pointer ${
-                idx === slideIdx ? 'w-7 bg-white' : 'w-2 bg-white/45 hover:bg-white/70'
+                idx === slideIdx ? 'w-7 bg-white' : 'w-2 bg-white/45 hover:bg-white/75'
               }`}
             />
           ))}
         </div>
       </div>
 
-      {/* Shop by Category Carousel (Matches Screenshots 11-16) */}
-      <div>
+      {/* 2. Category & Brand Highlight 2x2 / 4-Column Visual Promo Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
+        <button
+          type="button"
+          onClick={() => onSelectCategory('hardware')}
+          className="group relative rounded-2xl overflow-hidden bg-gradient-to-br from-[#090d16] via-[#5e0814] to-[#b91c1c] text-white p-4 text-start shadow-[0_6px_0_0_rgba(28,163,236,0.25)] hover:shadow-[0_6px_0_0_rgba(28,163,236,0.6)] hover:-translate-y-0.5 transition-all cursor-pointer min-h-[160px] flex flex-col justify-between"
+        >
+          <div>
+            <span className="text-xs font-extrabold tracking-widest uppercase text-rose-200">
+              {lang === 'ar' ? 'كروت الشاشة' : 'GPUs · XFX / RTX'}
+            </span>
+            <h3 className="text-base sm:text-lg font-extrabold mt-0.5">
+              {lang === 'ar' ? 'أحدث كروت RTX & RX' : 'RTX & Radeon GPUs'}
+            </h3>
+          </div>
+          <div className="w-full h-24 sm:h-28 rounded-xl bg-white p-1.5 flex items-center justify-center mt-2">
+            <img
+              src="/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg"
+              alt="Graphics Cards & Hardware"
+              className="h-full object-contain group-hover:scale-105 transition-transform"
+              referrerPolicy="no-referrer"
+            />
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => (onOpenPCBuilder ? onOpenPCBuilder() : onSelectCategory('desktops'))}
+          className="group relative rounded-2xl overflow-hidden bg-gradient-to-br from-[#0a1026] via-[#172554] to-[#1CA3EC] text-white p-4 text-start shadow-[0_6px_0_0_rgba(28,163,236,0.25)] hover:shadow-[0_6px_0_0_rgba(28,163,236,0.6)] hover:-translate-y-0.5 transition-all cursor-pointer min-h-[160px] flex flex-col justify-between"
+        >
+          <div>
+            <span className="text-xs font-extrabold tracking-widest uppercase text-sky-200">
+              {lang === 'ar' ? 'التجميعات · BUNDLES' : 'BUNDLES · التجميعات'}
+            </span>
+            <h3 className="text-base sm:text-lg font-extrabold mt-0.5">
+              {lang === 'ar' ? 'تجميعات احترافية جاهزة' : 'Custom PC Builds'}
+            </h3>
+          </div>
+          <div className="w-full h-24 sm:h-28 rounded-xl bg-white p-1.5 flex items-center justify-center mt-2">
+            <img
+              src="/src/assets/images/desktop_tower_studio_1796425694716.jpg"
+              alt="PC Bundles"
+              className="h-full object-contain group-hover:scale-105 transition-transform"
+              referrerPolicy="no-referrer"
+            />
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onSelectCategory('accessories')}
+          className="group relative rounded-2xl overflow-hidden bg-gradient-to-br from-[#0099E5] via-[#1CA3EC] to-[#0369a1] text-white p-4 text-start shadow-[0_6px_0_0_rgba(28,163,236,0.25)] hover:shadow-[0_6px_0_0_rgba(28,163,236,0.6)] hover:-translate-y-0.5 transition-all cursor-pointer min-h-[160px] flex flex-col justify-between"
+        >
+          <div>
+            <span className="text-xs font-extrabold tracking-widest uppercase text-sky-100">LOGITECH G</span>
+            <h3 className="text-base sm:text-lg font-extrabold mt-0.5">
+              {lang === 'ar' ? 'إكسسوارات الجيمنج' : 'Pro Peripherals'}
+            </h3>
+          </div>
+          <div className="w-full h-24 sm:h-28 rounded-xl bg-white p-1.5 flex items-center justify-center mt-2">
+            <img
+              src="/src/assets/images/accessories_combo_studio_1796425695844.jpg"
+              alt="Gaming Accessories"
+              className="h-full object-contain group-hover:scale-105 transition-transform"
+              referrerPolicy="no-referrer"
+            />
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onSelectCategory('laptops')}
+          className="group relative rounded-2xl overflow-hidden bg-gradient-to-br from-[#0c1210] via-[#144019] to-[#4d7c0f] text-white p-4 text-start shadow-[0_6px_0_0_rgba(28,163,236,0.25)] hover:shadow-[0_6px_0_0_rgba(28,163,236,0.6)] hover:-translate-y-0.5 transition-all cursor-pointer min-h-[160px] flex flex-col justify-between"
+        >
+          <div>
+            <span className="text-xs font-extrabold tracking-widest uppercase text-lime-200">RTX LAPTOPS</span>
+            <h3 className="text-base sm:text-lg font-extrabold mt-0.5">
+              {lang === 'ar' ? 'لابتوبات RTX للألعاب والعمل' : 'RTX Laptops for All'}
+            </h3>
+          </div>
+          <div className="w-full h-24 sm:h-28 rounded-xl bg-white p-1.5 flex items-center justify-center mt-2">
+            <img
+              src="/src/assets/images/gaming_laptop_studio_1796425693713.jpg"
+              alt="RTX Laptops"
+              className="h-full object-contain group-hover:scale-105 transition-transform"
+              referrerPolicy="no-referrer"
+            />
+          </div>
+        </button>
+      </div>
+
+      {/* 3. Horizontal Shop by Category Carousel */}
+      <div className="relative">
         <div className="flex items-end justify-between gap-4 mb-4">
           <div>
-            <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white">
+            <h2 className="text-xl sm:text-2xl font-extrabold text-[#162A45] dark:text-white">
               {t.shopByCategory}
             </h2>
-            <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-              {t.shopByCategorySub}
-            </p>
+            <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-0.5">{t.shopByCategorySub}</p>
           </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => scrollCategories('prev')}
+              onClick={() => scrollRow(categoryScrollRef, 'prev')}
               aria-label={lang === 'ar' ? 'السابق' : 'Previous categories'}
-              className="w-9 h-9 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-center text-slate-700 dark:text-slate-200 hover:border-purple-500 cursor-pointer"
+              className="w-9 h-9 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-sm flex items-center justify-center text-[#0099E5] hover:border-[#1CA3EC] cursor-pointer"
             >
               {lang === 'ar' ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
             </button>
             <button
               type="button"
-              onClick={() => scrollCategories('next')}
+              onClick={() => scrollRow(categoryScrollRef, 'next')}
               aria-label={lang === 'ar' ? 'التالي' : 'Next categories'}
-              className="w-9 h-9 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm flex items-center justify-center text-slate-700 dark:text-slate-200 hover:border-purple-500 cursor-pointer"
+              className="w-9 h-9 rounded-full bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-sm flex items-center justify-center text-[#0099E5] hover:border-[#1CA3EC] cursor-pointer"
             >
               {lang === 'ar' ? <ChevronLeft className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
             </button>
           </div>
         </div>
 
-        <div
-          ref={categoryScrollRef}
-          className="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth py-1"
-        >
+        <div ref={categoryScrollRef} className="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth py-1.5">
           {CATEGORIES.map((cat) => (
             <button
               key={cat.id}
               type="button"
               onClick={() => onSelectCategory(cat.id)}
-              className="group shrink-0 w-40 sm:w-44 rounded-2xl bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 p-3 shadow-xs hover:shadow-md hover:border-purple-300 dark:hover:border-purple-700 transition-all text-center cursor-pointer"
+              className="group shrink-0 w-44 sm:w-48 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 border-b-4 border-b-[#1CA3EC] p-3.5 shadow-xs hover:shadow-md hover:-translate-y-0.5 transition-all text-center cursor-pointer"
             >
               <div className="aspect-[4/3] rounded-xl bg-white overflow-hidden flex items-center justify-center p-2 mb-2.5">
                 <img
@@ -207,7 +399,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({ lang, onSelectCategory
                   className="w-full h-full object-contain group-hover:scale-105 transition-transform duration-200"
                 />
               </div>
-              <span className="block text-sm font-bold text-slate-900 dark:text-slate-100 whitespace-nowrap truncate">
+              <span className="block text-sm font-extrabold text-[#0099E5] dark:text-[#38bdf8] whitespace-nowrap truncate">
                 {lang === 'ar' ? cat.labelAr : cat.labelEn}
               </span>
             </button>
@@ -215,52 +407,105 @@ export const HeroSection: React.FC<HeroSectionProps> = ({ lang, onSelectCategory
         </div>
       </div>
 
-      {/* Secondary Promo Strip (Matches Screenshots 8 & 9: 20+ Anniversary & Tiny M60e) */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <button
-          type="button"
-          onClick={() => onSelectCategory('all')}
-          className="rounded-2xl bg-gradient-to-r from-blue-600 to-sky-500 text-white p-5 flex items-center justify-between gap-4 shadow-sm hover:opacity-95 transition-opacity text-start cursor-pointer"
-        >
-          <div className="space-y-1">
-            <div className="flex items-baseline gap-2">
-              <span className="text-3xl sm:text-4xl font-extrabold tabular-nums">20+</span>
-              <span className="text-xs sm:text-sm font-bold uppercase tracking-wider opacity-95">
-                ANNIVERSARY PC ZONE EGYPT
-              </span>
-            </div>
-            <p className="text-sm sm:text-base font-bold">
-              {lang === 'ar' ? 'ثقة وضمان — خبرة أكثر من 20 عاماً في مصر' : '20+ Years of Trusted PC Expertise & Warranty'}
-            </p>
-          </div>
-          <span className="shrink-0 px-3 py-1.5 rounded-xl bg-white/20 text-xs font-bold whitespace-nowrap">
-            {lang === 'ar' ? 'تصفح العروض' : 'Explore'}
-          </span>
-        </button>
+      {/* 4. "BUILD YOUR PC" Curved Sky-Blue Section (Exact Sigma Inverted-Tab Cutout) */}
+      {onOpenPCBuilder && (
+        <div className="rounded-[28px] bg-gradient-to-b from-[#25AAF0] via-[#1CA3EC] to-[#0099E5] pb-6 shadow-md overflow-hidden">
+          <InvertedSectionHeader
+            title={t.buildYourPc}
+            leftSlot={
+              <button
+                type="button"
+                onClick={() => onOpenPCBuilder()}
+                className="inline-flex items-center gap-1.5 text-white text-xs sm:text-sm font-extrabold hover:underline cursor-pointer"
+              >
+                <span>{lang === 'ar' ? 'الكل' : 'ALL'}</span>
+                {lang === 'ar' ? <ArrowLeft className="w-4 h-4" /> : <ArrowRight className="w-4 h-4" />}
+              </button>
+            }
+            rightSlot={
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => scrollRow(buildsScrollRef, 'prev')}
+                  aria-label="Previous build tiers"
+                  className="w-8 h-8 rounded-full bg-white/30 hover:bg-white/45 text-white flex items-center justify-center cursor-pointer"
+                >
+                  {lang === 'ar' ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollRow(buildsScrollRef, 'next')}
+                  aria-label="Next build tiers"
+                  className="w-8 h-8 rounded-full bg-white/30 hover:bg-white/45 text-white flex items-center justify-center cursor-pointer"
+                >
+                  {lang === 'ar' ? <ChevronLeft className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                </button>
+              </div>
+            }
+          />
 
-        <button
-          type="button"
-          onClick={() => onSelectCategory('workstations')}
-          className="rounded-2xl bg-gradient-to-r from-red-700 to-rose-600 text-white p-5 flex items-center justify-between gap-4 shadow-sm hover:opacity-95 transition-opacity text-start cursor-pointer"
-        >
-          <div className="space-y-1">
-            <span className="text-xs font-bold uppercase tracking-wider text-rose-100">
-              {lang === 'ar' ? 'أداء فائق للشركات والهندسة' : 'PRO DESKTOPS & WORKSTATIONS'}
-            </span>
-            <p className="text-lg sm:text-xl font-extrabold">
-              {lang === 'ar' ? 'تجميعات ThinkCentre & HP Z' : 'ThinkCentre & HP Z Series'}
-            </p>
+          <div
+            ref={buildsScrollRef}
+            className="px-4 sm:px-6 grid grid-cols-1 md:grid-cols-3 gap-4"
+          >
+            {buildTiers.map((tier) => (
+              <button
+                key={tier.id}
+                type="button"
+                onClick={() => onOpenPCBuilder(tier.id)}
+                className="group rounded-2xl bg-white dark:bg-slate-900 overflow-hidden shadow-md hover:shadow-xl hover:-translate-y-0.5 transition-all text-start cursor-pointer flex flex-col justify-between"
+              >
+                <div className={`bg-gradient-to-br ${tier.gradient} p-4 text-white relative overflow-hidden`}>
+                  <div className="flex items-center justify-between gap-2 mb-3">
+                    <span className="text-base sm:text-lg font-extrabold tracking-tight uppercase leading-tight">
+                      {lang === 'ar' ? tier.badgeAr : tier.badgeEn}
+                    </span>
+                    <Cpu className="w-5 h-5 text-[#1CA3EC] shrink-0" />
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <div className="w-24 h-20 rounded-xl bg-white p-1.5 flex items-center justify-center shrink-0">
+                      <img
+                        src="/src/assets/images/desktop_tower_studio_1796425694716.jpg"
+                        alt={lang === 'ar' ? tier.titleAr : tier.titleEn}
+                        className="w-full h-full object-contain group-hover:scale-105 transition-transform"
+                        referrerPolicy="no-referrer"
+                      />
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      {tier.chips.map((c) => (
+                        <span
+                          key={c}
+                          className="px-2 py-0.5 rounded bg-white text-[#162A45] text-[10px] font-extrabold tracking-wide w-fit"
+                        >
+                          {c}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="p-4 space-y-2 bg-white dark:bg-slate-900">
+                  <h3 className="font-bold text-slate-900 dark:text-white text-sm sm:text-base line-clamp-1">
+                    {lang === 'ar' ? tier.titleAr : tier.titleEn}
+                  </h3>
+                  <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                    <Layers className="w-3.5 h-3.5 text-[#0099E5]" />
+                    <span>
+                      {tier.count} {lang === 'ar' ? 'قطعة متوافقة' : 'Products'}
+                    </span>
+                  </div>
+                  <div className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
+                    {lang === 'ar' ? 'تبدأ من ' : 'Starting from '}
+                    <span dir="ltr" className="font-extrabold text-[#162A45] dark:text-[#38bdf8] font-mono-num">
+                      {formatEgpPrice(tier.startingPrice)}
+                    </span>
+                  </div>
+                </div>
+              </button>
+            ))}
           </div>
-          <div className="shrink-0 w-16 h-12 rounded-xl bg-white p-1 flex items-center justify-center">
-            <img
-              src="/src/assets/images/desktop_tower_studio_1796425694716.jpg"
-              alt="Workstation Tower"
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-contain"
-            />
-          </div>
-        </button>
-      </div>
+        </div>
+      )}
     </section>
   );
 };

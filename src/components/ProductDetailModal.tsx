@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
-import { Check, Cpu, Gauge, Heart, Layers, ShoppingCart, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Check, Cpu, Gauge, Heart, Layers, Monitor, ShoppingCart, X } from 'lucide-react';
 import { TEXT, type Lang } from '../i18n/translations.ts';
 import { estimateHardwareBenchmark, getTierLabel } from '../shared/benchmarkLogic.ts';
-import { formatEgpPrice, type Product } from '../shared/catalogLogic.ts';
+import { formatEgpPrice, getProductImages, type Product } from '../shared/catalogLogic.ts';
 
 interface ProductDetailModalProps {
   product: Product | null;
@@ -45,8 +45,21 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   const [ramId, setRamId] = useState('base');
   const [ssdId, setSsdId] = useState('base');
   const [added, setAdded] = useState(false);
+  const [activeImageIdx, setActiveImageIdx] = useState(0);
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setActiveImageIdx(0);
+    setImgError(false);
+    setRamId('base');
+    setSsdId('base');
+    setAdded(false);
+  }, [product?.id, product?.image_url]);
 
   if (!product) return null;
+
+  const images = getProductImages(product.image_url);
+  const activeImageUrl = images[activeImageIdx] || images[0] || '';
 
   const title = lang === 'ar' ? product.name_ar : product.name_en;
   const specs = lang === 'ar' ? product.specs_ar : product.specs_en;
@@ -134,13 +147,46 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
-          <div className="md:col-span-5 rounded-2xl bg-white border border-slate-100 p-4 aspect-[4/3] flex items-center justify-center">
-            <img
-              src={product.image_url}
-              alt={title}
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-contain"
-            />
+          <div className="md:col-span-5 space-y-2.5">
+            <div className="rounded-2xl bg-white dark:bg-slate-800/40 border border-slate-100 dark:border-slate-800 p-4 aspect-[4/3] flex items-center justify-center overflow-hidden">
+              {!imgError && activeImageUrl ? (
+                <img
+                  src={activeImageUrl}
+                  alt={title}
+                  referrerPolicy="no-referrer"
+                  onError={() => setImgError(true)}
+                  className="w-full h-full object-contain"
+                />
+              ) : (
+                <div className="w-full h-full flex flex-col items-center justify-center bg-slate-50 dark:bg-slate-800/60 text-slate-400 rounded-xl p-4">
+                  <Monitor className="w-12 h-12 mb-1.5 text-purple-400" />
+                  <span className="text-xs font-semibold text-slate-500">{product.brand}</span>
+                </div>
+              )}
+            </div>
+
+            {images.length > 1 && (
+              <div className="flex items-center gap-2 overflow-x-auto pb-1">
+                {images.map((src, idx) => (
+                  <button
+                    key={`${src}-${idx}`}
+                    type="button"
+                    onClick={() => {
+                      setActiveImageIdx(idx);
+                      setImgError(false);
+                    }}
+                    aria-label={`${title} (${idx + 1})`}
+                    className={`w-14 h-14 rounded-xl border bg-white p-1 shrink-0 overflow-hidden cursor-pointer transition-all ${
+                      idx === activeImageIdx
+                        ? 'border-purple-600 ring-2 ring-purple-600/25'
+                        : 'border-slate-200 dark:border-slate-700 opacity-75 hover:opacity-100'
+                    }`}
+                  >
+                    <img src={src} alt="" className="w-full h-full object-contain" />
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="md:col-span-7 space-y-4">

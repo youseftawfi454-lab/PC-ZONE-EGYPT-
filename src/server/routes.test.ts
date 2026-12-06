@@ -135,9 +135,62 @@ test('Full-stack API lifecycle: seed, auth, admin product/stock CRUD, order & li
     });
     assert.equal(delRes.status, 200);
 
-    // 5. Place valid Vodafone Cash order on in-stock product
+    // 5. Public & Admin Payment Methods API + Visa/Mastercard & InstaPay order checks
+    const publicPmRes = await fetch(`${srv.baseUrl}/api/payment-methods`);
+    assert.equal(publicPmRes.status, 200);
+    const publicPmData = (await publicPmRes.json()) as { paymentMethods: any[] };
+    const activeCodes = publicPmData.paymentMethods.map((m) => m.code);
+    assert.ok(activeCodes.includes('instapay'));
+    assert.ok(activeCodes.includes('visa_mastercard'));
+    assert.ok(activeCodes.includes('cod'));
+    assert.ok(!activeCodes.includes('mobile_wallet'));
+
+    // Admin creates & toggles custom payment method
+    const createPmRes = await fetch(`${srv.baseUrl}/api/admin/payment-methods`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${setupData.token}`,
+      },
+      body: JSON.stringify({
+        code: 'bank_transfer',
+        name_en: 'CIB Bank Transfer',
+        name_ar: 'تحويل بنكي CIB',
+        account_label_en: 'IBAN',
+        account_value: 'EG12000011112222',
+        icon_type: 'custom',
+        requires_tx_ref: true,
+        is_active: true,
+      }),
+    });
+    assert.equal(createPmRes.status, 201);
+    const createdPm = ((await createPmRes.json()) as { paymentMethod: any }).paymentMethod;
+
+    // Deactivating hides from public /api/payment-methods
+    const disablePmRes = await fetch(`${srv.baseUrl}/api/admin/payment-methods/${createdPm.id}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${setupData.token}`,
+      },
+      body: JSON.stringify({ is_active: false }),
+    });
+    assert.equal(disablePmRes.status, 200);
+
+    const publicPmAfterDisable = (await (await fetch(`${srv.baseUrl}/api/payment-methods`)).json()) as {
+      paymentMethods: any[];
+    };
+    assert.ok(!publicPmAfterDisable.paymentMethods.some((m) => m.code === 'bank_transfer'));
+
+    const delPmRes = await fetch(`${srv.baseUrl}/api/admin/payment-methods/${createdPm.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${setupData.token}` },
+    });
+    assert.equal(delPmRes.status, 200);
+
+    // Reject legacy mobile_wallet and full card PAN/CVV submissions
     const inStockProduct = prodsData.products.find((p) => p.in_stock);
-    const validOrderRes = await fetch(`${srv.baseUrl}/api/orders`, {
+    const rejectedWalletOrder = await fetch(`${srv.baseUrl}/api/orders`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -149,15 +202,55 @@ test('Full-stack API lifecycle: seed, auth, admin product/stock CRUD, order & li
         city: 'Cairo',
         address: 'Maadi, Street 9, Bldg 2',
         paymentMethod: 'mobile_wallet',
-        walletProvider: 'vodafone_cash',
-        senderPhone: '01099887766',
-        txReference: 'VF-112233',
+        paymentSenderPhone: '01099887766',
+        items: [{ productId: inStockProduct.id, quantity: 1 }],
+      }),
+    });
+    assert.equal(rejectedWalletOrder.status, 400);
+
+    const rejectedPanOrder = await fetch(`${srv.baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${regData.token}`,
+      },
+      body: JSON.stringify({
+        customerName: 'Karim Hassan',
+        customerPhone: '01012345678',
+        city: 'Cairo',
+        address: 'Maadi, Street 9, Bldg 2',
+        paymentMethod: 'visa_mastercard',
+        paymentSenderName: 'Karim Hassan',
+        cardNumber: '4111111111111111',
+        items: [{ productId: inStockProduct.id, quantity: 1 }],
+      }),
+    });
+    assert.equal(rejectedPanOrder.status, 400);
+
+    // Place valid Visa/Mastercard order (masked last4 only)
+    const validOrderRes = await fetch(`${srv.baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${regData.token}`,
+      },
+      body: JSON.stringify({
+        customerName: 'Karim Hassan',
+        customerPhone: '01012345678',
+        city: 'Cairo',
+        address: 'Maadi, Street 9, Bldg 2',
+        paymentMethod: 'visa_mastercard',
+        paymentSenderName: 'Karim Hassan',
+        cardLast4: '4242',
+        txReference: 'AUTH-9988',
         items: [{ productId: inStockProduct.id, quantity: 1 }],
       }),
     });
     assert.equal(validOrderRes.status, 201);
     const orderData = (await validOrderRes.json()) as { order: any };
-    assert.equal(orderData.order.wallet_provider, 'vodafone_cash');
+    assert.equal(orderData.order.payment_method, 'visa_mastercard');
+    assert.equal(orderData.order.wallet_provider, '****4242');
+    assert.ok(String(orderData.order.order_code).startsWith('PZ-'));
 
     // 6. Customer sends chat message & Admin replies
     const chatSend = await fetch(`${srv.baseUrl}/api/chat/send`, {

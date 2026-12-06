@@ -15,11 +15,11 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', '.htaccess'],
         manifest: {
           id: '/',
-          name: 'PC Zone Egypt',
-          short_name: 'PC Zone',
+          name: 'PC Zone Store',
+          short_name: 'PC Zone Store',
           description:
-            'PC Zone Egypt: PC, Laptop, Workstation, Monitor & Hardware Store with InstaPay, Mobile Wallets & Cash on Delivery.',
-          theme_color: '#6D28D9',
+            'PC Zone Store: PC, Laptop, Workstation, Monitor & Hardware Store with PC Builder, InstaPay, Visa & Mastercard & Cash on Delivery.',
+          theme_color: '#0f3860',
           background_color: '#FFFFFF',
           display: 'standalone',
           start_url: '/',
@@ -47,7 +47,7 @@ export default defineConfig(() => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
-          navigateFallbackDenylist: [/^\/api\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/uploads\//],
           runtimeCaching: [
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,

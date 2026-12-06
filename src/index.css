@@ -11,6 +11,14 @@
     font-family: 'Plus Jakarta Sans', 'Cairo', system-ui, -apple-system, sans-serif;
   }
 
+  body {
+    background-color: #f4f7fa;
+  }
+
+  html.dark body {
+    background-color: #09111e;
+  }
+
   .font-mono-num {
     font-family: 'JetBrains Mono', monospace;
     font-variant-numeric: tabular-nums;

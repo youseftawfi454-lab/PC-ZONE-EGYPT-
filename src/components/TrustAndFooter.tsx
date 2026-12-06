@@ -1,5 +1,16 @@
 import React, { useState } from 'react';
-import { Award, CheckCircle2, Microscope, Truck, Wrench } from 'lucide-react';
+import {
+  ArrowUp,
+  Award,
+  CheckCircle2,
+  Cpu,
+  Mail,
+  MapPin,
+  Microscope,
+  Phone,
+  Truck,
+  Wrench,
+} from 'lucide-react';
 import { CATEGORIES, TEXT, type Lang } from '../i18n/translations.ts';
 import { apiFetch } from '../lib/api.ts';
 import type { ProductCategory } from '../shared/catalogLogic.ts';
@@ -10,6 +21,7 @@ interface TrustAndFooterProps {
   onOpenAuth: () => void;
   onOpenCart: () => void;
   onOpenWishlist: () => void;
+  onOpenPCBuilder?: () => void;
 }
 
 interface BrandItem {
@@ -19,46 +31,14 @@ interface BrandItem {
 }
 
 const BRANDS: BrandItem[] = [
-  {
-    name: 'Lenovo',
-    category: 'laptops',
-    logoSrc: '/brands/lenovo.png',
-  },
-  {
-    name: 'Dell',
-    category: 'desktops',
-    logoSrc: '/brands/dell.png',
-  },
-  {
-    name: 'HP',
-    category: 'workstations',
-    logoSrc: '/brands/hp.png',
-  },
-  {
-    name: 'ASUS',
-    category: 'laptops',
-    logoSrc: '/brands/asus.png',
-  },
-  {
-    name: 'MSI',
-    category: 'hardware',
-    logoSrc: '/brands/msi.png',
-  },
-  {
-    name: 'Western Digital',
-    category: 'hardware',
-    logoSrc: '/brands/wd.png',
-  },
-  {
-    name: 'Lexar',
-    category: 'hardware',
-    logoSrc: '/brands/lexar.png',
-  },
-  {
-    name: 'Logitech',
-    category: 'accessories',
-    logoSrc: '/brands/logitech.jpeg',
-  },
+  { name: 'Lenovo', category: 'laptops', logoSrc: '/brands/lenovo.png' },
+  { name: 'Dell', category: 'desktops', logoSrc: '/brands/dell.png' },
+  { name: 'HP', category: 'workstations', logoSrc: '/brands/hp.png' },
+  { name: 'ASUS', category: 'laptops', logoSrc: '/brands/asus.png' },
+  { name: 'MSI', category: 'hardware', logoSrc: '/brands/msi.png' },
+  { name: 'Western Digital', category: 'hardware', logoSrc: '/brands/wd.png' },
+  { name: 'Lexar', category: 'hardware', logoSrc: '/brands/lexar.png' },
+  { name: 'Logitech', category: 'accessories', logoSrc: '/brands/logitech.jpeg' },
 ];
 
 export const TrustAndFooter: React.FC<TrustAndFooterProps> = ({
@@ -67,6 +47,7 @@ export const TrustAndFooter: React.FC<TrustAndFooterProps> = ({
   onOpenAuth,
   onOpenCart,
   onOpenWishlist,
+  onOpenPCBuilder,
 }) => {
   const t = TEXT[lang];
   const [whatsapp, setWhatsapp] = useState('');
@@ -91,11 +72,11 @@ export const TrustAndFooter: React.FC<TrustAndFooterProps> = ({
   };
 
   return (
-    <div className="mt-14 space-y-14">
-      {/* Why Choose Us (Matches Screenshot 17) */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6">
+    <div className="mt-16 space-y-16">
+      {/* Why Choose PC Zone Store */}
+      <section className="max-w-7xl mx-auto px-3 sm:px-6">
         <div className="text-center max-w-2xl mx-auto mb-8 space-y-2">
-          <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white">
+          <h2 className="text-2xl sm:text-3xl font-extrabold text-[#162A45] dark:text-white">
             {t.whyChooseTitle}
           </h2>
           <p className="text-sm text-slate-600 dark:text-slate-400">{t.whyChooseSub}</p>
@@ -113,7 +94,7 @@ export const TrustAndFooter: React.FC<TrustAndFooterProps> = ({
             },
             {
               icon: Microscope,
-              color: 'text-cyan-600 bg-cyan-50 dark:bg-cyan-950/40',
+              color: 'text-[#0099E5] bg-[#EEF6FC] dark:bg-sky-950/40',
               titleAr: 'اختبار شامل',
               titleEn: 'Full Diagnostics',
               descAr: 'كل جهاز يخضع لاختبار دقيق قبل التسليم',
@@ -129,7 +110,7 @@ export const TrustAndFooter: React.FC<TrustAndFooterProps> = ({
             },
             {
               icon: Award,
-              color: 'text-purple-700 bg-purple-50 dark:bg-purple-950/40',
+              color: 'text-[#162A45] dark:text-[#38bdf8] bg-slate-100 dark:bg-slate-800',
               titleAr: 'أسعار تنافسية',
               titleEn: 'Competitive Pricing',
               descAr: 'أفضل الأسعار مع ضمان الجودة والموثوقية',
@@ -138,14 +119,12 @@ export const TrustAndFooter: React.FC<TrustAndFooterProps> = ({
           ].map((item) => (
             <div
               key={item.titleEn}
-              className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 shadow-xs p-6 text-center space-y-3"
+              className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/70 dark:border-slate-800 shadow-xs p-6 text-center space-y-3"
             >
-              <div
-                className={`w-12 h-12 rounded-2xl mx-auto flex items-center justify-center ${item.color}`}
-              >
+              <div className={`w-12 h-12 rounded-2xl mx-auto flex items-center justify-center ${item.color}`}>
                 <item.icon className="w-6 h-6" />
               </div>
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+              <h3 className="text-base font-extrabold text-[#162A45] dark:text-white">
                 {lang === 'ar' ? item.titleAr : item.titleEn}
               </h3>
               <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
@@ -156,9 +135,9 @@ export const TrustAndFooter: React.FC<TrustAndFooterProps> = ({
         </div>
       </section>
 
-      {/* Shop by Brand Strip (Matches Screenshot 12 with Inline SVG Brand Logos) */}
-      <section className="max-w-7xl mx-auto px-4 sm:px-6">
-        <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white text-center mb-5">
+      {/* Official Shop by Brand Strip */}
+      <section className="max-w-7xl mx-auto px-3 sm:px-6">
+        <h2 className="text-xl sm:text-2xl font-extrabold text-[#162A45] dark:text-white text-center mb-5">
           {t.shopByBrand}
         </h2>
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
@@ -170,7 +149,7 @@ export const TrustAndFooter: React.FC<TrustAndFooterProps> = ({
                 onSelectCategory(item.category);
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
-              className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-purple-500 dark:hover:border-purple-600 p-3 text-center flex flex-col items-center justify-between gap-2 group transition-all duration-200 cursor-pointer shadow-2xs hover:shadow-md h-24"
+              className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-[#1CA3EC] p-3 text-center flex flex-col items-center justify-between gap-2 group transition-all duration-200 cursor-pointer shadow-xs hover:shadow-md h-24"
             >
               <div className="w-12 h-12 flex items-center justify-center shrink-0">
                 <img
@@ -188,168 +167,254 @@ export const TrustAndFooter: React.FC<TrustAndFooterProps> = ({
         </div>
       </section>
 
-      {/* Newsletter + Footer (Matches Screenshots 12 & 3) */}
-      <footer className="bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 pt-10 pb-8">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 space-y-10">
-          {/* Newsletter Box */}
-          <div className="max-w-xl mx-auto text-center space-y-4">
-            <h3 className="text-base sm:text-lg font-extrabold text-slate-900 dark:text-white">
-              {t.newsletterTitle}
-            </h3>
+      {/* Newsletter Box */}
+      <section className="max-w-3xl mx-auto px-3 sm:px-6">
+        <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 text-center space-y-4 shadow-xs">
+          <h3 className="text-base sm:text-lg font-extrabold text-[#162A45] dark:text-white">
+            {t.newsletterTitle}
+          </h3>
 
-            {subNotice && (
-              <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-600">
-                <CheckCircle2 className="w-4 h-4" />
-                <span>{subNotice}</span>
-              </div>
-            )}
-            {subError && <div className="text-xs font-bold text-rose-600">{subError}</div>}
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  handleSubscribe('whatsapp', whatsapp);
-                }}
-                className="space-y-2"
-              >
-                <input
-                  type="tel"
-                  required
-                  value={whatsapp}
-                  onChange={(e) => setWhatsapp(e.target.value)}
-                  placeholder={t.whatsappPlaceholder}
-                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-xs sm:text-sm"
-                />
-                <button
-                  type="submit"
-                  className="w-full py-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-sm font-bold cursor-pointer"
-                >
-                  {t.subscribe}
-                </button>
-              </form>
-
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  handleSubscribe('email', email);
-                }}
-                className="space-y-2"
-              >
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder={t.emailPlaceholder}
-                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-xs sm:text-sm"
-                />
-                <button
-                  type="submit"
-                  className="w-full py-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-sm font-bold cursor-pointer"
-                >
-                  {t.subscribe}
-                </button>
-              </form>
+          {subNotice && (
+            <div className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-600">
+              <CheckCircle2 className="w-4 h-4" />
+              <span>{subNotice}</span>
             </div>
+          )}
+          {subError && <div className="text-xs font-bold text-rose-600">{subError}</div>}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSubscribe('whatsapp', whatsapp);
+              }}
+              className="space-y-2"
+            >
+              <input
+                type="tel"
+                required
+                value={whatsapp}
+                onChange={(e) => setWhatsapp(e.target.value)}
+                placeholder={t.whatsappPlaceholder}
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F4F7FA] dark:bg-slate-800 px-3.5 py-2.5 text-xs sm:text-sm focus:outline-none focus:border-[#1CA3EC]"
+              />
+              <button
+                type="submit"
+                className="w-full py-2.5 rounded-xl bg-[#162A45] hover:bg-[#0099E5] text-white text-sm font-bold transition-colors cursor-pointer"
+              >
+                {t.subscribe}
+              </button>
+            </form>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleSubscribe('email', email);
+              }}
+              className="space-y-2"
+            >
+              <input
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder={t.emailPlaceholder}
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F4F7FA] dark:bg-slate-800 px-3.5 py-2.5 text-xs sm:text-sm focus:outline-none focus:border-[#1CA3EC]"
+              />
+              <button
+                type="submit"
+                className="w-full py-2.5 rounded-xl bg-[#162A45] hover:bg-[#0099E5] text-white text-sm font-bold transition-colors cursor-pointer"
+              >
+                {t.subscribe}
+              </button>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      {/* Separated Dark Slate/Navy Footer Container (Exact Sigma Screenshot 4 Structure) */}
+      <footer id="store-footer" className="mt-16 max-w-7xl mx-auto px-3 sm:px-6 pb-8">
+        <div className="rounded-3xl bg-[#2C3545] dark:bg-[#111A2B] text-white overflow-hidden shadow-xl">
+          {/* Top Subtle Arched Header Band with Centered White PC Zone Store Logo */}
+          <div className="bg-[#343F52] dark:bg-[#162338] px-6 pt-9 pb-7 flex flex-col items-center text-center rounded-b-[45%] border-b border-white/10">
+            <div className="inline-flex items-center gap-3">
+              <span className="w-11 h-11 rounded-full bg-gradient-to-br from-[#1CA3EC] to-[#162A45] flex items-center justify-center shadow-md ring-2 ring-white/20">
+                <Cpu className="w-6 h-6 text-white" />
+              </span>
+              <span className="text-2xl sm:text-4xl font-extrabold tracking-tight text-white">
+                PC <span className="text-[#1CA3EC]">Zone</span> Store
+              </span>
+            </div>
+            <p className="text-xs sm:text-sm text-slate-300 mt-2 max-w-md">
+              {lang === 'ar'
+                ? 'متخصصون في أجهزة الكمبيوتر واللابتوب والتجميعات الاحترافية في مصر'
+                : 'Your Trusted Destination for Custom PCs, Laptops & Pro Hardware in Egypt'}
+            </p>
           </div>
 
-          {/* Footer Columns */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-6 pt-6 border-t border-slate-100 dark:border-slate-800 text-sm">
-            <div className="space-y-2.5">
-              <h4 className="font-extrabold text-slate-900 dark:text-white">
-                {lang === 'ar' ? 'روابط سريعة' : 'Quick Links'}
-              </h4>
-              <ul className="space-y-2 text-slate-600 dark:text-slate-400 text-xs sm:text-sm">
-                <li>
-                  <button type="button" onClick={() => onSelectCategory('all')} className="hover:text-purple-700 cursor-pointer">
-                    {t.home}
-                  </button>
-                </li>
-                <li>
-                  <button type="button" onClick={onOpenWishlist} className="hover:text-purple-700 cursor-pointer">
-                    {t.wishlist}
-                  </button>
-                </li>
-                <li>
-                  <button type="button" onClick={onOpenCart} className="hover:text-purple-700 cursor-pointer">
-                    {t.cart}
-                  </button>
-                </li>
-                <li>
-                  <button type="button" onClick={onOpenAuth} className="hover:text-purple-700 cursor-pointer">
-                    {t.myAccount}
-                  </button>
-                </li>
-              </ul>
-            </div>
+          {/* Footer Columns / Stacked Sections */}
+          <div className="px-6 py-9 sm:px-10 space-y-8">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8 text-sm">
+              <div className="space-y-3 text-center sm:text-start">
+                <h4 className="font-extrabold text-white text-base">
+                  {lang === 'ar' ? 'تواصل معنا' : 'Contact'}
+                </h4>
+                <ul className="space-y-2.5 text-slate-200 text-xs sm:text-sm">
+                  <li className="flex items-center justify-center sm:justify-start gap-2">
+                    <MapPin className="w-4 h-4 text-[#1CA3EC] shrink-0" />
+                    <span>{lang === 'ar' ? 'القاهرة — جمهورية مصر العربية' : 'Cairo, Egypt — Nationwide Delivery'}</span>
+                  </li>
+                  <li className="flex items-center justify-center sm:justify-start gap-2">
+                    <Phone className="w-4 h-4 text-[#1CA3EC] shrink-0" />
+                    <span dir="ltr">+20 100 000 0000</span>
+                  </li>
+                  <li className="flex items-center justify-center sm:justify-start gap-2">
+                    <Mail className="w-4 h-4 text-[#1CA3EC] shrink-0" />
+                    <span>support@pczonestore.com</span>
+                  </li>
+                </ul>
+              </div>
 
-            <div className="space-y-2.5">
-              <h4 className="font-extrabold text-slate-900 dark:text-white">
-                {lang === 'ar' ? 'المنتجات' : 'Categories'}
-              </h4>
-              <ul className="space-y-2 text-slate-600 dark:text-slate-400 text-xs sm:text-sm">
-                {CATEGORIES.slice(0, 5).map((cat) => (
-                  <li key={cat.id}>
+              <div className="space-y-3 text-center sm:text-start">
+                <h4 className="font-extrabold text-white text-base">
+                  {lang === 'ar' ? 'المساعدة والدعم' : 'Help & Support'}
+                </h4>
+                <ul className="space-y-2 text-slate-200 text-xs sm:text-sm">
+                  <li>
                     <button
                       type="button"
-                      onClick={() => onSelectCategory(cat.id)}
-                      className="hover:text-purple-700 cursor-pointer"
+                      onClick={() => {
+                        onSelectCategory('all');
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      className="hover:text-[#1CA3EC] transition-colors cursor-pointer"
                     >
-                      {lang === 'ar' ? cat.labelAr : cat.labelEn}
+                      <span className="text-[#1CA3EC] me-1">›</span>
+                      {lang === 'ar' ? 'جميع المنتجات' : 'Store Catalog'}
                     </button>
                   </li>
-                ))}
-              </ul>
+                  {onOpenPCBuilder && (
+                    <li>
+                      <button
+                        type="button"
+                        onClick={onOpenPCBuilder}
+                        className="hover:text-[#1CA3EC] transition-colors cursor-pointer"
+                      >
+                        <span className="text-[#1CA3EC] me-1">›</span>
+                        {lang === 'ar' ? 'صانع التجميعات' : 'Build Your PC'}
+                      </button>
+                    </li>
+                  )}
+                  <li>
+                    <span>
+                      <span className="text-[#1CA3EC] me-1">›</span>
+                      {lang === 'ar' ? 'سياسة الضمان والاستبدال' : 'Warranty & Return Policy'}
+                    </span>
+                  </li>
+                  <li>
+                    <span>
+                      <span className="text-[#1CA3EC] me-1">›</span>
+                      {lang === 'ar' ? 'سياسة الشحن السريع' : 'Egypt Shipping Policy'}
+                    </span>
+                  </li>
+                </ul>
+              </div>
+
+              <div className="space-y-3 text-center sm:text-start">
+                <h4 className="font-extrabold text-white text-base">
+                  {lang === 'ar' ? 'حسابي' : 'My Account'}
+                </h4>
+                <ul className="space-y-2 text-slate-200 text-xs sm:text-sm">
+                  <li>
+                    <button
+                      type="button"
+                      onClick={onOpenAuth}
+                      className="hover:text-[#1CA3EC] transition-colors cursor-pointer"
+                    >
+                      <span className="text-[#1CA3EC] me-1">›</span>
+                      {lang === 'ar' ? 'الملف الشخصي وطلباتي' : 'My Profile & Orders'}
+                    </button>
+                  </li>
+                  <li>
+                    <button
+                      type="button"
+                      onClick={onOpenWishlist}
+                      className="hover:text-[#1CA3EC] transition-colors cursor-pointer"
+                    >
+                      <span className="text-[#1CA3EC] me-1">›</span>
+                      {lang === 'ar' ? 'المفضلة' : 'Wishlist'}
+                    </button>
+                  </li>
+                  <li>
+                    <button
+                      type="button"
+                      onClick={onOpenCart}
+                      className="hover:text-[#1CA3EC] transition-colors cursor-pointer"
+                    >
+                      <span className="text-[#1CA3EC] me-1">›</span>
+                      {lang === 'ar' ? 'سلة التسوق' : 'Shopping Cart'}
+                    </button>
+                  </li>
+                </ul>
+              </div>
+
+              <div className="space-y-3 text-center sm:text-start">
+                <h4 className="font-extrabold text-white text-base">
+                  {lang === 'ar' ? 'الأقسام الرئيسية' : 'Top Categories'}
+                </h4>
+                <ul className="space-y-2 text-slate-200 text-xs sm:text-sm">
+                  {CATEGORIES.slice(0, 4).map((cat) => (
+                    <li key={cat.id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSelectCategory(cat.id);
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className="hover:text-[#1CA3EC] transition-colors cursor-pointer"
+                      >
+                        <span className="text-[#1CA3EC] me-1">›</span>
+                        {lang === 'ar' ? cat.labelAr : cat.labelEn}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             </div>
 
-            <div className="space-y-2.5">
-              <h4 className="font-extrabold text-slate-900 dark:text-white">
-                {lang === 'ar' ? 'السياسات والضمان' : 'Store Policies'}
-              </h4>
-              <ul className="space-y-2 text-slate-600 dark:text-slate-400 text-xs sm:text-sm">
-                <li>{lang === 'ar' ? 'سياسة الضمان والاستبدال' : 'Warranty & Replacement'}</li>
-                <li>{lang === 'ar' ? 'سياسة الشحن لجميع المحافظات' : 'Egypt Shipping Policy'}</li>
-                <li>{lang === 'ar' ? 'فحص الأجهزة قبل الاستلام' : 'On-Delivery Inspection'}</li>
-              </ul>
-            </div>
-
-            <div className="space-y-2.5">
-              <h4 className="font-extrabold text-slate-900 dark:text-white">
-                {lang === 'ar' ? 'الدعم والفرع' : 'Support & Location'}
-              </h4>
-              <ul className="space-y-2 text-slate-600 dark:text-slate-400 text-xs sm:text-sm">
-                <li>{lang === 'ar' ? 'القاهرة — مصر' : 'Cairo, Egypt'}</li>
-                <li>{lang === 'ar' ? 'دعم فني مباشر عبر الموقع' : 'Live Support Chat Available'}</li>
-                <li>{lang === 'ar' ? 'شحن لجميع المحافظات' : 'Nationwide Egypt Delivery'}</li>
-              </ul>
+            {/* ^ Scroll to top */}
+            <div className="flex justify-center pt-2">
+              <button
+                type="button"
+                onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+                className="inline-flex flex-col items-center gap-1 px-5 py-2 rounded-xl text-xs font-bold text-slate-200 hover:text-[#1CA3EC] hover:bg-white/5 transition-colors cursor-pointer"
+              >
+                <ArrowUp className="w-4 h-4" />
+                <span>{lang === 'ar' ? 'العودة للأعلى' : 'Scroll to top'}</span>
+              </button>
             </div>
           </div>
+        </div>
 
-          {/* Egyptian Payment Badges & Copyright */}
-          <div className="pt-6 border-t border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500">
-            <div className="flex items-center flex-wrap justify-center gap-2 font-bold">
-              <span className="text-slate-700 dark:text-slate-300">
-                {lang === 'ar' ? 'نقبل الدفع بـ:' : 'Accepted Payments:'}
-              </span>
-              <span className="px-2.5 py-1 rounded-lg border border-purple-200 dark:border-purple-800 text-purple-700 dark:text-purple-300">
-                InstaPay
-              </span>
-              <span className="px-2.5 py-1 rounded-lg border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300">
-                Vodafone Cash
-              </span>
-              <span className="px-2.5 py-1 rounded-lg border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300">
-                Etisalat Cash
-              </span>
-              <span className="px-2.5 py-1 rounded-lg border border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300">
-                Orange Cash
-              </span>
-              <span className="px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300">
-                {lang === 'ar' ? 'الدفع عند الاستلام' : 'Cash on Delivery'}
-              </span>
-            </div>
+        {/* Clean Bottom Copyright & Accepted Payments Bar */}
+        <div className="pt-6 px-2 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-600 dark:text-slate-400">
+          <div className="flex items-center flex-wrap justify-center gap-2 font-bold">
+            <span className="text-slate-700 dark:text-slate-300">
+              {lang === 'ar' ? 'طرق الدفع المعتمدة:' : 'Accepted Payments:'}
+            </span>
+            <span className="px-3 py-1 rounded-lg border border-sky-200 dark:border-sky-800 bg-white dark:bg-slate-900 text-[#162A45] dark:text-sky-300">
+              InstaPay
+            </span>
+            <span className="px-3 py-1 rounded-lg border border-sky-200 dark:border-sky-800 bg-white dark:bg-slate-900 text-[#0099E5] dark:text-sky-300">
+              Visa &amp; Mastercard
+            </span>
+            <span className="px-3 py-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300">
+              {lang === 'ar' ? 'الدفع عند الاستلام' : 'Cash on Delivery'}
+            </span>
+          </div>
 
-            <div>© {new Date().getFullYear()} PC Zone Egypt. All rights reserved.</div>
+          <div className="font-semibold text-center text-slate-700 dark:text-slate-300">
+            © {new Date().getFullYear()} PC Zone Store. All rights reserved.
           </div>
         </div>
       </footer>

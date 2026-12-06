@@ -115,6 +115,7 @@ export const LiveChatWidget: React.FC<LiveChatWidgetProps> = ({ lang, user, open
         persistRoomCode(res.room.room_code);
       }
       setMessages(res.messages || []);
+      setErrorMsg('');
     } catch {
       // silent polling retry
     }
@@ -155,7 +156,9 @@ export const LiveChatWidget: React.FC<LiveChatWidgetProps> = ({ lang, user, open
         persistRoomCode(res.roomCode);
       }
 
-      setMessages((prev) => [...prev, res.message]);
+      setMessages((prev) =>
+        prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]
+      );
       if (!textToSend) setDraft('');
       setActiveTab('chat');
     } catch (err: any) {
@@ -172,19 +175,19 @@ export const LiveChatWidget: React.FC<LiveChatWidgetProps> = ({ lang, user, open
 
   return (
     <>
-      {/* Floating Circular Purple Chat Button (Matches Screenshot 2) */}
+      {/* Floating Circular Chat Button */}
       {!open && (
         <button
           type="button"
           onClick={() => setOpen(true)}
           aria-label={lang === 'ar' ? 'فتح الدردشة المباشرة' : 'Open live chat'}
-          className="fixed bottom-5 end-5 z-40 w-14 h-14 rounded-full bg-purple-700 hover:bg-purple-800 text-white shadow-xl flex items-center justify-center transition-transform hover:scale-105 cursor-pointer"
+          className="fixed bottom-4 sm:bottom-5 end-4 sm:end-5 z-40 w-12 h-12 sm:w-14 sm:h-14 rounded-full bg-[#162A45] hover:bg-[#1CA3EC] text-white shadow-xl flex items-center justify-center transition-transform hover:scale-105 cursor-pointer"
         >
-          <MessageSquare className="w-6 h-6" />
+          <MessageSquare className="w-5 h-5 sm:w-6 sm:h-6" />
         </button>
       )}
 
-      {/* Persistent Chat Drawer (Matches Screenshot 1 without external branding) */}
+      {/* Persistent Chat Drawer */}
       {open && (
         <div
           className="fixed bottom-4 end-4 z-50 w-[calc(100vw-2rem)] sm:w-[370px] h-[520px] max-h-[85vh] rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col overflow-hidden"
@@ -192,15 +195,15 @@ export const LiveChatWidget: React.FC<LiveChatWidgetProps> = ({ lang, user, open
           aria-modal="false"
           aria-label={t.chatTabChat}
         >
-          {/* Purple Header */}
-          <div className="bg-gradient-to-br from-purple-700 to-violet-700 text-white px-5 pt-4 pb-5">
+          {/* Navy/Blue Header */}
+          <div className="bg-gradient-to-br from-[#162A45] to-[#1CA3EC] text-white px-5 pt-4 pb-5">
             <div className="flex items-center justify-between mb-3">
               <div className="flex -space-x-2 rtl:space-x-reverse">
-                <span className="w-8 h-8 rounded-full bg-white/25 border-2 border-purple-700 flex items-center justify-center">
+                <span className="w-8 h-8 rounded-full bg-white/25 border-2 border-[#0f3860] flex items-center justify-center">
                   <User className="w-4 h-4 text-white" />
                 </span>
-                <span className="w-8 h-8 rounded-full bg-white/25 border-2 border-purple-700 flex items-center justify-center text-xs font-bold">
-                  BS
+                <span className="w-8 h-8 rounded-full bg-white/25 border-2 border-[#0f3860] flex items-center justify-center text-xs font-bold">
+                  PZ
                 </span>
               </div>
               <button
@@ -213,7 +216,7 @@ export const LiveChatWidget: React.FC<LiveChatWidgetProps> = ({ lang, user, open
               </button>
             </div>
             <h3 className="text-xl font-extrabold">{t.chatWelcomeTitle}</h3>
-            <p className="text-xs sm:text-sm text-purple-100 mt-0.5">
+            <p className="text-xs sm:text-sm text-sky-100 mt-0.5">
               {user
                 ? lang === 'ar'
                   ? `متصل بحسابك (${user.name}) — يتم حفظ المحادثة تلقائياً`
@@ -267,7 +270,7 @@ export const LiveChatWidget: React.FC<LiveChatWidgetProps> = ({ lang, user, open
                       key={q}
                       type="button"
                       onClick={() => sendMessage(q)}
-                      className="w-full text-start px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-purple-500 transition-colors cursor-pointer"
+                      className="w-full text-start px-3.5 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-sky-500 transition-colors cursor-pointer"
                     >
                       {q}
                     </button>
@@ -298,7 +301,7 @@ export const LiveChatWidget: React.FC<LiveChatWidgetProps> = ({ lang, user, open
                         <div
                           className={`max-w-[82%] rounded-2xl px-3.5 py-2 text-xs sm:text-sm leading-relaxed ${
                             isCustomer
-                              ? 'bg-purple-700 text-white rounded-ee-xs'
+                              ? 'bg-sky-700 text-white rounded-ee-xs'
                               : 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-200 dark:border-slate-700 rounded-es-xs'
                           }`}
                         >
@@ -328,13 +331,13 @@ export const LiveChatWidget: React.FC<LiveChatWidgetProps> = ({ lang, user, open
               onChange={(e) => setDraft(e.target.value)}
               placeholder={t.chatInputPlaceholder}
               aria-label={t.chatInputPlaceholder}
-              className="flex-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-xs sm:text-sm focus:outline-none focus:border-purple-600"
+              className="flex-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-xs sm:text-sm focus:outline-none focus:border-sky-600"
             />
             <button
               type="submit"
               disabled={sending || !draft.trim()}
               aria-label={lang === 'ar' ? 'إرسال' : 'Send'}
-              className="p-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white disabled:opacity-50 cursor-pointer"
+              className="p-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white disabled:opacity-50 cursor-pointer"
             >
               <Send className="w-4 h-4" />
             </button>
@@ -346,7 +349,7 @@ export const LiveChatWidget: React.FC<LiveChatWidgetProps> = ({ lang, user, open
               type="button"
               onClick={() => setActiveTab('home')}
               className={`py-2.5 flex flex-col items-center gap-0.5 cursor-pointer ${
-                activeTab === 'home' ? 'text-purple-700 dark:text-purple-400' : 'text-slate-500'
+                activeTab === 'home' ? 'text-sky-700 dark:text-sky-400' : 'text-slate-500'
               }`}
             >
               <Home className="w-4 h-4" />
@@ -356,7 +359,7 @@ export const LiveChatWidget: React.FC<LiveChatWidgetProps> = ({ lang, user, open
               type="button"
               onClick={() => setActiveTab('chat')}
               className={`py-2.5 flex flex-col items-center gap-0.5 cursor-pointer ${
-                activeTab === 'chat' ? 'text-purple-700 dark:text-purple-400' : 'text-slate-500'
+                activeTab === 'chat' ? 'text-sky-700 dark:text-sky-400' : 'text-slate-500'
               }`}
             >
               <MessageSquare className="w-4 h-4" />

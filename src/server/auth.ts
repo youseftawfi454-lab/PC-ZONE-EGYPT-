@@ -1,9 +1,27 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import jwt from 'jsonwebtoken';
 import type { Request, Response, NextFunction } from 'express';
 import { getPool } from './db.ts';
 
-const EPHEMERAL_FALLBACK_SECRET = crypto.randomBytes(32).toString('hex');
+function resolveFallbackSecret(): string {
+  const secretFile = path.join(os.tmpdir(), 'pczone_store_dev_jwt_secret');
+  try {
+    if (fs.existsSync(secretFile)) {
+      const existing = fs.readFileSync(secretFile, 'utf8').trim();
+      if (existing.length >= 32) return existing;
+    }
+    const created = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(secretFile, created, { mode: 0o600 });
+    return created;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
+const EPHEMERAL_FALLBACK_SECRET = resolveFallbackSecret();
 
 function getJwtSecret(): string {
   const envSecret = process.env.JWT_SECRET?.trim();

@@ -444,6 +444,105 @@ export async function seedDatabase(): Promise<void> {
     );
   }
 
+  // Seed default active payment methods (InstaPay, Visa & Mastercard, Cash on Delivery) — Mobile Wallets removed
+  await pool.query("DELETE FROM payment_methods WHERE code = 'mobile_wallet'");
+  const existingPayMethods = await pool.query<{ count: string }>(
+    'SELECT COUNT(*) AS count FROM payment_methods'
+  );
+  if (Number(existingPayMethods.rows[0]?.count ?? 0) === 0) {
+    const instapayHandle = process.env.INSTAPAY_HANDLE || 'pczonestore@instapay';
+    const defaultMethods = [
+      {
+        code: 'instapay',
+        name_en: 'InstaPay',
+        name_ar: 'إنستاباي (InstaPay)',
+        description_en: 'Instant IPA bank transfer',
+        description_ar: 'تحويل فوري عبر إنستاباي',
+        instructions_en: 'Transfer to our InstaPay handle below, enter your sender account name, and attach the transfer screenshot.',
+        instructions_ar: 'قم بالتحويل على حساب إنستاباي أدناه وأدخل اسم حسابك وأرفق سكرين التحويل.',
+        account_label_en: 'InstaPay Handle (IPA)',
+        account_label_ar: 'حساب إنستاباي للتحويل',
+        account_value: instapayHandle,
+        icon_type: 'instapay',
+        requires_sender_name: true,
+        requires_sender_phone: false,
+        requires_tx_ref: false,
+        requires_screenshot: true,
+        is_active: true,
+        sort_order: 1,
+      },
+      {
+        code: 'visa_mastercard',
+        name_en: 'Visa & Mastercard',
+        name_ar: 'فيزا وماستركارد',
+        description_en: 'Bank Card · POS / Payment Link',
+        description_ar: 'بطاقة بنكية (Visa / Mastercard)',
+        instructions_en: 'Pay securely using your Visa or Mastercard debit/credit card. Enter cardholder name and last 4 digits for order verification.',
+        instructions_ar: 'ادفع بأمان ببطاقة فيزا أو ماستركارد. أدخل اسم حامل البطاقة وآخر 4 أرقام لتأكيد الطلب.',
+        account_label_en: 'Accepted Cards',
+        account_label_ar: 'البطاقات المقبولة',
+        account_value: 'VISA / MASTERCARD (EGP)',
+        icon_type: 'card',
+        requires_sender_name: true,
+        requires_sender_phone: false,
+        requires_tx_ref: false,
+        requires_screenshot: false,
+        is_active: true,
+        sort_order: 2,
+      },
+      {
+        code: 'cod',
+        name_en: 'Cash on Delivery',
+        name_ar: 'الدفع عند الاستلام',
+        description_en: 'Pay cash to courier',
+        description_ar: 'نقداً عند استلام الطلب',
+        instructions_en: 'Inspect your order on delivery before paying cash to the courier.',
+        instructions_ar: 'يمكنك فحص الجهاز والتأكد من مطابقته للمواصفات قبل الدفع نقداً للمندوب.',
+        account_label_en: '',
+        account_label_ar: '',
+        account_value: '',
+        icon_type: 'cod',
+        requires_sender_name: false,
+        requires_sender_phone: false,
+        requires_tx_ref: false,
+        requires_screenshot: false,
+        is_active: true,
+        sort_order: 3,
+      },
+    ];
+
+    for (const m of defaultMethods) {
+      await pool.query(
+        `INSERT INTO payment_methods (
+          code, name_en, name_ar, description_en, description_ar,
+          instructions_en, instructions_ar, account_label_en, account_label_ar,
+          account_value, icon_type, requires_sender_name, requires_sender_phone,
+          requires_tx_ref, requires_screenshot, is_active, sort_order
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+        ON CONFLICT (code) DO NOTHING`,
+        [
+          m.code,
+          m.name_en,
+          m.name_ar,
+          m.description_en,
+          m.description_ar,
+          m.instructions_en,
+          m.instructions_ar,
+          m.account_label_en,
+          m.account_label_ar,
+          m.account_value,
+          m.icon_type,
+          m.requires_sender_name,
+          m.requires_sender_phone,
+          m.requires_tx_ref,
+          m.requires_screenshot,
+          m.is_active,
+          m.sort_order,
+        ]
+      );
+    }
+  }
+
   // Seed one welcome chat room if none exist so admin inbox isn't bare on first inspection
   const chatCount = await pool.query<{ count: string }>('SELECT COUNT(*) AS count FROM chat_rooms');
   if (Number(chatCount.rows[0]?.count ?? 0) === 0) {
@@ -461,7 +560,7 @@ export async function seedDatabase(): Promise<void> {
       );
       await pool.query(
         `INSERT INTO chat_messages (room_id, sender_type, sender_name, message_text)
-         VALUES ($1, 'staff', 'فريق بي سي زون إيجيبت', 'وعليكم السلام! نعم متوفر حالياً والتوصيل للقاهرة خلال 24 ساعة مجاناً للطلبات فوق 25,000 جنيه.')`,
+         VALUES ($1, 'staff', 'فريق PC Zone Store', 'وعليكم السلام! نعم متوفر حالياً والتوصيل للقاهرة خلال 24 ساعة مجاناً للطلبات فوق 25,000 جنيه.')`,
         [roomId]
       );
     }

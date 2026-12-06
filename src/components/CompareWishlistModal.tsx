@@ -1,8 +1,35 @@
-import React from 'react';
-import { Gauge, ShoppingCart, Trash2, X } from 'lucide-react';
+import React, { useState } from 'react';
+import { Gauge, Monitor, ShoppingCart, Trash2, X } from 'lucide-react';
 import { TEXT, type Lang } from '../i18n/translations.ts';
 import { estimateHardwareBenchmark, getTierLabel } from '../shared/benchmarkLogic.ts';
-import { formatEgpPrice, type Product } from '../shared/catalogLogic.ts';
+import { formatEgpPrice, getPrimaryProductImage, type Product } from '../shared/catalogLogic.ts';
+
+const SafeThumb: React.FC<{ src?: string; alt: string; className?: string }> = ({
+  src,
+  alt,
+  className = 'w-20 h-16',
+}) => {
+  const [failed, setFailed] = useState(false);
+  const resolved = getPrimaryProductImage(src);
+  if (!resolved || failed) {
+    return (
+      <div
+        className={`${className} flex items-center justify-center bg-slate-100 dark:bg-slate-800 rounded-xl text-sky-400 shrink-0`}
+      >
+        <Monitor className="w-6 h-6" />
+      </div>
+    );
+  }
+  return (
+    <img
+      src={resolved}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className={`${className} object-contain bg-white rounded-xl p-1 shrink-0`}
+    />
+  );
+};
 
 interface CompareWishlistModalProps {
   mode: 'wishlist' | 'compare' | null;
@@ -91,16 +118,16 @@ export const CompareWishlistModal: React.FC<CompareWishlistModalProps> = ({
                 key={p.id}
                 className="flex items-center gap-4 p-3 rounded-2xl border border-slate-200 dark:border-slate-800"
               >
-                <img
+                <SafeThumb
                   src={p.image_url}
                   alt={lang === 'ar' ? p.name_ar : p.name_en}
-                  className="w-20 h-16 object-contain bg-white rounded-xl p-1 shrink-0"
+                  className="w-20 h-16"
                 />
                 <div className="flex-1 min-w-0">
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white truncate">
                     {lang === 'ar' ? p.name_ar : p.name_en}
                   </h3>
-                  <div className="text-sm font-extrabold text-purple-700 dark:text-purple-400 font-mono-num mt-1">
+                  <div className="text-sm font-extrabold text-sky-700 dark:text-sky-400 font-mono-num mt-1">
                     {formatEgpPrice(p.price_egp)}
                   </div>
                   <div className="flex items-center gap-2 mt-2">
@@ -108,7 +135,7 @@ export const CompareWishlistModal: React.FC<CompareWishlistModalProps> = ({
                       type="button"
                       disabled={!p.in_stock}
                       onClick={() => onAddToCart(p)}
-                      className="px-3 py-1.5 rounded-lg bg-purple-700 text-white text-xs font-bold disabled:bg-slate-300 cursor-pointer"
+                      className="px-3 py-1.5 rounded-lg bg-sky-700 text-white text-xs font-bold disabled:bg-slate-300 cursor-pointer"
                     >
                       {p.in_stock ? t.addToCart : t.outOfStock}
                     </button>
@@ -127,8 +154,8 @@ export const CompareWishlistModal: React.FC<CompareWishlistModalProps> = ({
           </div>
         ) : (
           <div className="space-y-3">
-            <div className="rounded-xl bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-900 px-3.5 py-2.5 text-xs font-medium text-purple-900 dark:text-purple-200 flex items-center gap-2">
-              <Gauge className="w-4 h-4 shrink-0 text-purple-600 dark:text-purple-400" />
+            <div className="rounded-xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-900 px-3.5 py-2.5 text-xs font-medium text-sky-900 dark:text-sky-200 flex items-center gap-2">
+              <Gauge className="w-4 h-4 shrink-0 text-sky-600 dark:text-sky-400" />
               <span>
                 {lang === 'ar'
                   ? 'درجات الأداء أدناه تقديرية ومحسوبة من مواصفات الهاردوير لمقارنة الأجهزة جنباً إلى جنب.'
@@ -146,9 +173,16 @@ export const CompareWishlistModal: React.FC<CompareWishlistModalProps> = ({
                     {items.map((p) => (
                       <th key={p.id} className="py-3 px-3 min-w-[200px] text-start">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="font-bold text-slate-900 dark:text-white line-clamp-2">
-                            {lang === 'ar' ? p.name_ar : p.name_en}
-                          </span>
+                          <div className="flex items-center gap-2 min-w-0">
+                            <SafeThumb
+                              src={p.image_url}
+                              alt={lang === 'ar' ? p.name_ar : p.name_en}
+                              className="w-12 h-10 border border-slate-100"
+                            />
+                            <span className="font-bold text-slate-900 dark:text-white line-clamp-2">
+                              {lang === 'ar' ? p.name_ar : p.name_en}
+                            </span>
+                          </div>
                           <button
                             type="button"
                             onClick={() => onRemove(p.id)}
@@ -168,7 +202,7 @@ export const CompareWishlistModal: React.FC<CompareWishlistModalProps> = ({
                       {lang === 'ar' ? 'السعر' : 'Price'}
                     </td>
                     {items.map((p) => (
-                      <td key={p.id} className="py-3 px-3 font-extrabold text-purple-700 font-mono-num">
+                      <td key={p.id} className="py-3 px-3 font-extrabold text-sky-700 font-mono-num">
                         {formatEgpPrice(p.price_egp)}
                       </td>
                     ))}
@@ -186,13 +220,13 @@ export const CompareWishlistModal: React.FC<CompareWishlistModalProps> = ({
                             <span className={isBest ? 'text-emerald-600 dark:text-emerald-400' : ''}>
                               {b.benchmark_score}/100
                             </span>
-                            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300">
+                            <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-sky-100 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300">
                               {getTierLabel(b.performance_tier, lang)}
                             </span>
                           </div>
                           <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 mt-1.5 overflow-hidden">
                             <div
-                              className={`h-full rounded-full ${isBest ? 'bg-emerald-500' : 'bg-purple-600'}`}
+                              className={`h-full rounded-full ${isBest ? 'bg-emerald-500' : 'bg-sky-600'}`}
                               style={{ width: `${b.benchmark_score}%` }}
                             />
                           </div>
@@ -319,7 +353,7 @@ export const CompareWishlistModal: React.FC<CompareWishlistModalProps> = ({
                           type="button"
                           disabled={!p.in_stock}
                           onClick={() => onAddToCart(p)}
-                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-purple-700 text-white text-xs font-bold disabled:bg-slate-300 cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-700 text-white text-xs font-bold disabled:bg-slate-300 cursor-pointer"
                         >
                           <ShoppingCart className="w-3.5 h-3.5" />
                           <span>{t.addToCart}</span>

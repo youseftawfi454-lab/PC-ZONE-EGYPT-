@@ -10,12 +10,28 @@ import {
   Check,
   Layers,
   Trash2,
-  AlertCircle,
   Search,
 } from 'lucide-react';
 import type { Lang } from '../i18n/translations.ts';
 import type { Product } from '../shared/catalogLogic.ts';
-import { formatEgpPrice } from '../shared/catalogLogic.ts';
+import { formatEgpPrice, getPrimaryProductImage } from '../shared/catalogLogic.ts';
+
+const BuilderThumb: React.FC<{ imageUrl?: string; alt: string }> = ({ imageUrl, alt }) => {
+  const [failed, setFailed] = useState(false);
+  const resolved = getPrimaryProductImage(imageUrl);
+  if (!resolved || failed) {
+    return <Monitor className="w-5 h-5 text-[#1CA3EC]" />;
+  }
+  return (
+    <img
+      src={resolved}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className="w-full h-full object-contain"
+    />
+  );
+};
 
 interface PCBuilderModalProps {
   lang: Lang;
@@ -96,7 +112,6 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
   const availableProductsForSlot = useMemo(() => {
     if (!activeSlot) return [];
     const matched = products.filter((p) => matchProductToSlot(p, activeSlot));
-    // If no direct matches, fallback to all products so user can select freely
     const list = matched.length > 0 ? matched : products;
     if (!pickerSearch.trim()) return list;
     const q = pickerSearch.toLowerCase();
@@ -170,11 +185,11 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-4">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-purple-100 dark:bg-purple-950/60 text-purple-700 dark:text-purple-300 flex items-center justify-center font-bold">
+            <div className="w-10 h-10 rounded-2xl bg-[#EEF6FC] dark:bg-sky-950/60 text-[#0099E5] dark:text-[#38bdf8] flex items-center justify-center font-bold">
               <Cpu className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">
+              <h2 className="text-lg sm:text-xl font-extrabold text-[#162A45] dark:text-white">
                 {lang === 'ar' ? 'صانع تجميعات الكمبيوتر (PC Builder)' : 'Custom PC Builder'}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
@@ -201,20 +216,20 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
           </div>
         )}
 
-        {/* Build Stats Bar */}
-        <div className="rounded-2xl bg-gradient-to-r from-purple-900 via-purple-800 to-indigo-900 text-white p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 shadow-lg">
+        {/* Build Stats Bar (Sigma Navy & Sky Gradient) */}
+        <div className="rounded-2xl bg-gradient-to-r from-[#162A45] via-[#1D3557] to-[#0099E5] text-white p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 shadow-md">
           <div className="flex items-center gap-4">
             <div>
-              <div className="text-[11px] font-bold text-purple-200 uppercase">
+              <div className="text-[11px] font-bold text-sky-200 uppercase">
                 {lang === 'ar' ? 'القطع المتاحة / المختارة' : 'Selected Parts'}
               </div>
               <div className="text-lg sm:text-xl font-extrabold font-mono-num">
                 {selectedCount} / {PC_BUILDER_SLOTS.length}
               </div>
             </div>
-            <div className="h-8 w-px bg-purple-700/60" />
+            <div className="h-8 w-px bg-white/25" />
             <div>
-              <div className="text-[11px] font-bold text-purple-200 uppercase">
+              <div className="text-[11px] font-bold text-sky-200 uppercase">
                 {lang === 'ar' ? 'مؤشر الأداء التقريبي' : 'Avg Performance'}
               </div>
               <div className="text-lg sm:text-xl font-extrabold font-mono-num">
@@ -225,7 +240,7 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
 
           <div className="flex items-center gap-3">
             <div>
-              <div className="text-[11px] font-bold text-purple-200 uppercase text-end">
+              <div className="text-[11px] font-bold text-sky-200 uppercase text-end">
                 {lang === 'ar' ? 'إجمالي السعر' : 'Estimated Total'}
               </div>
               <div className="text-xl sm:text-2xl font-extrabold font-mono-num text-amber-300">
@@ -245,20 +260,20 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
                 key={slot.key}
                 className={`rounded-2xl border p-4 transition-all flex flex-col justify-between gap-3 ${
                   selected
-                    ? 'border-purple-500/60 bg-purple-50/30 dark:bg-purple-950/20'
-                    : 'border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50'
+                    ? 'border-[#1CA3EC] bg-[#EEF6FC]/60 dark:bg-sky-950/25'
+                    : 'border-slate-200 dark:border-slate-800 bg-[#F4F7FA] dark:bg-slate-900/50'
                 }`}
               >
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-xl bg-purple-100 dark:bg-purple-950 text-purple-700 dark:text-purple-300 flex items-center justify-center">
+                    <div className="w-8 h-8 rounded-xl bg-[#EEF6FC] dark:bg-sky-950 text-[#0099E5] dark:text-[#38bdf8] flex items-center justify-center">
                       <SlotIcon className="w-4 h-4" />
                     </div>
                     <div>
                       <div className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase">
                         {lang === 'ar' ? slot.titleAr : slot.titleEn}
                       </div>
-                      <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+                      <div className="text-sm font-extrabold text-[#162A45] dark:text-white">
                         {selected
                           ? lang === 'ar'
                             ? selected.name_ar || selected.name_en
@@ -285,8 +300,8 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
                 </div>
 
                 {selected ? (
-                  <div className="flex items-center justify-between pt-2 border-t border-slate-200/60 dark:border-slate-800 text-xs">
-                    <span className="font-mono-num font-extrabold text-purple-700 dark:text-purple-400">
+                  <div className="flex items-center justify-between pt-2 border-t border-slate-200/70 dark:border-slate-800 text-xs">
+                    <span className="font-mono-num font-extrabold text-[#0099E5] dark:text-[#38bdf8]">
                       {formatEgpPrice(selected.price_egp)}
                     </span>
                     <button
@@ -295,7 +310,7 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
                         setActiveSlot(slot.key);
                         setPickerSearch('');
                       }}
-                      className="font-bold text-purple-600 hover:underline cursor-pointer"
+                      className="font-bold text-[#162A45] dark:text-sky-300 hover:underline cursor-pointer"
                     >
                       {lang === 'ar' ? 'تغيير القطعة' : 'Change Part'}
                     </button>
@@ -307,7 +322,7 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
                       setActiveSlot(slot.key);
                       setPickerSearch('');
                     }}
-                    className="w-full py-2.5 rounded-xl border border-dashed border-purple-300 dark:border-purple-800 text-purple-700 dark:text-purple-300 hover:bg-purple-50 dark:hover:bg-purple-950/40 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                    className="w-full py-2.5 rounded-xl border border-dashed border-[#1CA3EC] text-[#0099E5] dark:text-[#38bdf8] hover:bg-[#EEF6FC] dark:hover:bg-sky-950/40 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                   >
                     <Plus className="w-4 h-4" />
                     <span>{lang === 'ar' ? `اختيار ${slot.titleAr}` : `Select ${slot.titleEn}`}</span>
@@ -341,7 +356,7 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
               type="button"
               disabled={selectedCount === 0}
               onClick={handleAddBuildToCart}
-              className="px-6 py-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 shadow-lg"
+              className="px-6 py-2.5 rounded-xl bg-[#162A45] hover:bg-[#0099E5] text-white text-xs font-bold inline-flex items-center gap-2 cursor-pointer disabled:opacity-50 shadow-sm"
             >
               <ShoppingCart className="w-4 h-4" />
               <span>{lang === 'ar' ? 'إضافة التجميعة للسلة' : 'Add Build to Cart'}</span>
@@ -355,7 +370,7 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
         <div className="fixed inset-0 z-60 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4">
           <div className="w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-5 space-y-4">
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+              <h3 className="text-base font-extrabold text-[#162A45] dark:text-white">
                 {lang === 'ar' ? 'اختر القطعة المناسبة' : 'Select Component'}
               </h3>
               <button
@@ -374,7 +389,7 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
                 value={pickerSearch}
                 onChange={(e) => setPickerSearch(e.target.value)}
                 placeholder={lang === 'ar' ? 'ابحث عن الموديل أو العلامة التجارية...' : 'Search brand or model...'}
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 ps-9 pe-3 py-2 text-xs"
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-[#F4F7FA] dark:bg-slate-800 ps-9 pe-3 py-2 text-xs focus:outline-none focus:border-[#1CA3EC]"
               />
             </div>
 
@@ -382,8 +397,8 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
               {availableProductsForSlot.length === 0 ? (
                 <div className="text-center py-8 text-slate-500 text-xs">
                   {lang === 'ar'
-                    ? 'لا توجد منتجات متطابقة في هذه الفئة حالياً. أضف منتجات جديدة من لوحة التحكم.'
-                    : 'No matching products found. Add products via Admin Dashboard.'}
+                    ? 'لا توجد منتجات متطابقة في هذه الفئة حالياً.'
+                    : 'No matching products found in this category.'}
                 </div>
               ) : (
                 availableProductsForSlot.map((p) => (
@@ -394,11 +409,11 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
                       setSelectedComponents((prev) => ({ ...prev, [activeSlot]: p }));
                       setActiveSlot(null);
                     }}
-                    className="w-full text-start p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-purple-500 hover:bg-purple-50/50 dark:hover:bg-purple-950/30 transition-all flex items-center justify-between gap-3 cursor-pointer"
+                    className="w-full text-start p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-[#1CA3EC] hover:bg-[#EEF6FC]/50 dark:hover:bg-sky-950/30 transition-all flex items-center justify-between gap-3 cursor-pointer"
                   >
                     <div className="flex items-center gap-3">
-                      <div className="w-12 h-12 rounded-lg bg-slate-100 dark:bg-slate-900 p-1 flex items-center justify-center shrink-0">
-                        <img src={p.image_url} alt={p.name_en} className="w-full h-full object-contain" />
+                      <div className="w-12 h-12 rounded-lg bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 p-1 flex items-center justify-center shrink-0">
+                        <BuilderThumb imageUrl={p.image_url} alt={p.name_en} />
                       </div>
                       <div>
                         <div className="text-xs font-extrabold text-slate-900 dark:text-white line-clamp-1">
@@ -410,7 +425,7 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
                       </div>
                     </div>
                     <div className="text-end shrink-0">
-                      <div className="text-xs font-extrabold font-mono-num text-purple-700 dark:text-purple-400">
+                      <div className="text-xs font-extrabold font-mono-num text-[#0099E5] dark:text-[#38bdf8]">
                         {formatEgpPrice(p.price_egp)}
                       </div>
                       <div className="text-[10px] text-emerald-600 font-bold">
@@ -427,3 +442,4 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
     </div>
   );
 };
+

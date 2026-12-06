@@ -1,0 +1,31 @@
+# PC Zone Store cPanel public_html Apache / Passenger Configuration
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteBase /
+
+  # Allow direct access to API, uploads, brand assets, PWA manifest and service workers
+  RewriteRule ^api/ - [L]
+  RewriteRule ^uploads/ - [L]
+  RewriteRule ^brands/ - [L]
+  RewriteRule ^sw\.js$ - [L]
+  RewriteRule ^manifest\.(json|webmanifest)$ - [L]
+
+  # Serve existing physical files or directories directly
+  RewriteCond %{REQUEST_FILENAME} -f [OR]
+  RewriteCond %{REQUEST_FILENAME} -d
+  RewriteRule ^ - [L]
+
+  # All other requests route to Node.js application (Passenger) or SPA index.html
+  RewriteRule ^ index.html [L]
+</IfModule>
+
+<IfModule mod_headers.c>
+  # Prevent caching for PWA Service Workers and Manifests
+  <FilesMatch "^(sw\.js|registerSW\.js|manifest\.webmanifest|manifest\.json)$">
+    Header set Cache-Control "no-cache, no-store, must-revalidate"
+  </FilesMatch>
+  # Enable CORS and security headers for static uploads
+  <FilesMatch "\.(jpg|jpeg|png|webp|gif|svg)$">
+    Header set Access-Control-Allow-Origin "*"
+  </FilesMatch>
+</IfModule>

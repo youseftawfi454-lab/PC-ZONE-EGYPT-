@@ -2,10 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
+  CreditCard,
   Gauge,
   KeyRound,
   LogOut,
   MessageSquare,
+  Monitor,
   Package,
   Pencil,
   Plus,
@@ -27,6 +29,7 @@ import {
   type ChatMessage,
   type ChatRoom,
   type OrderRecord,
+  type PaymentMethodRecord,
 } from '../lib/api.ts';
 import {
   estimateHardwareBenchmark,
@@ -34,13 +37,20 @@ import {
   getTierLabel,
   type PerformanceTier,
 } from '../shared/benchmarkLogic.ts';
-import { formatEgpPrice, type Product, type ProductCategory } from '../shared/catalogLogic.ts';
+import {
+  formatEgpPrice,
+  getPrimaryProductImage,
+  getProductImages,
+  type Product,
+  type ProductCategory,
+} from '../shared/catalogLogic.ts';
 
 interface AdminDashboardProps {
   lang: Lang;
   user: ApiUser | null;
   products: Product[];
   onRefreshProducts: () => Promise<void>;
+  onRefreshPaymentMethods?: () => Promise<void> | void;
   onAuthSuccess: (user: ApiUser, token?: string) => void;
   onLogout?: () => Promise<void> | void;
   onBackToStore: () => void;
@@ -88,6 +98,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   user,
   products,
   onRefreshProducts,
+  onRefreshPaymentMethods,
   onAuthSuccess,
   onLogout,
   onBackToStore,
@@ -99,7 +110,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
 
-  const [tab, setTab] = useState<'products' | 'orders' | 'chat' | 'staff'>('products');
+  const [tab, setTab] = useState<'products' | 'orders' | 'payments' | 'chat' | 'staff'>('products');
   const [statusMessage, setStatusMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
 
@@ -166,6 +177,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [staffReply, setStaffReply] = useState('');
   const [sendingReply, setSendingReply] = useState(false);
 
+  // Payment Methods Manager State
+  const [paymentMethods, setPaymentMethods] = useState<PaymentMethodRecord[]>([]);
+  const [pmLoading, setPmLoading] = useState(false);
+  const [pmSaving, setPmSaving] = useState(false);
+  const [editingPmId, setEditingPmId] = useState<number | null>(null);
+  const [pmCode, setPmCode] = useState('');
+  const [pmNameEn, setPmNameEn] = useState('');
+  const [pmNameAr, setPmNameAr] = useState('');
+  const [pmDescEn, setPmDescEn] = useState('');
+  const [pmDescAr, setPmDescAr] = useState('');
+  const [pmInstrEn, setPmInstrEn] = useState('');
+  const [pmInstrAr, setPmInstrAr] = useState('');
+  const [pmAccountLabelEn, setPmAccountLabelEn] = useState('');
+  const [pmAccountLabelAr, setPmAccountLabelAr] = useState('');
+  const [pmAccountValue, setPmAccountValue] = useState('');
+  const [pmIconType, setPmIconType] = useState<'instapay' | 'card' | 'cod' | 'custom'>('custom');
+  const [pmRequiresSenderName, setPmRequiresSenderName] = useState(false);
+  const [pmRequiresSenderPhone, setPmRequiresSenderPhone] = useState(false);
+  const [pmRequiresTxRef, setPmRequiresTxRef] = useState(false);
+  const [pmRequiresScreenshot, setPmRequiresScreenshot] = useState(false);
+  const [pmIsActive, setPmIsActive] = useState(true);
+  const [pmSortOrder, setPmSortOrder] = useState('10');
+
   // Staff Team State (Admin only)
   const [staffList, setStaffList] = useState<StaffMember[]>([]);
   const [staffLoading, setStaffLoading] = useState(false);
@@ -211,6 +245,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     [editCategory, editCpu, editGpu, editRamGb, editStorageGb, editRefreshHz, editNameEn, editSpecsEn]
   );
 
+  const handleApiAuthOrError = async (err: any, fallbackMessage: string) => {
+    if (err?.status === 401) {
+      setAuthToken(null);
+      setAuthError(
+        lang === 'ar'
+          ? 'انتهت صلاحية الجلسة. يرجى تسجيل الدخول مرة أخرى.'
+          : 'Your admin session expired. Please sign in again.'
+      );
+      await onLogout?.();
+      return;
+    }
+    setErrorMessage(err?.message || fallbackMessage);
+  };
+
   useEffect(() => {
     apiFetch<{ needsSetup: boolean }>('/api/admin/status')
       .then((res) => setNeedsSetup(res.needsSetup))
@@ -223,10 +271,26 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       const res = await apiFetch<{ orders: OrderRecord[] }>('/api/admin/orders');
       setOrders(res.orders || []);
-    } catch {
-      // ignore
+    } catch (err: any) {
+      await handleApiAuthOrError(err, lang === 'ar' ? 'تعذر تحميل الطلبات.' : 'Failed to load orders.');
     } finally {
       setOrdersLoading(false);
+    }
+  };
+
+  const loadPaymentMethods = async () => {
+    if (!isStaffOrAdmin) return;
+    setPmLoading(true);
+    try {
+      const res = await apiFetch<{ paymentMethods: PaymentMethodRecord[] }>('/api/admin/payment-methods');
+      setPaymentMethods(res.paymentMethods || []);
+    } catch (err: any) {
+      await handleApiAuthOrError(
+        err,
+        lang === 'ar' ? 'تعذر تحميل طرق الدفع.' : 'Failed to load payment methods.'
+      );
+    } finally {
+      setPmLoading(false);
     }
   };
 
@@ -238,8 +302,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       if (!selectedRoomCode && res.rooms && res.rooms.length > 0) {
         setSelectedRoomCode(res.rooms[0].room_code);
       }
-    } catch {
-      // ignore
+    } catch (err: any) {
+      if (err?.status === 401) {
+        await handleApiAuthOrError(err, 'Session expired');
+      }
     }
   };
 
@@ -250,8 +316,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         `/api/chat/messages?roomCode=${encodeURIComponent(code)}`
       );
       setRoomMessages(res.messages || []);
-    } catch {
-      // ignore
+    } catch (err: any) {
+      if (err?.status === 401) {
+        await handleApiAuthOrError(err, 'Session expired');
+      }
     }
   };
 
@@ -261,8 +329,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     try {
       const res = await apiFetch<{ staff: StaffMember[] }>('/api/admin/staff');
       setStaffList(res.staff || []);
-    } catch {
-      // ignore
+    } catch (err: any) {
+      await handleApiAuthOrError(err, lang === 'ar' ? 'تعذر تحميل حسابات الموظفين.' : 'Failed to load staff accounts.');
     } finally {
       setStaffLoading(false);
     }
@@ -271,12 +339,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   useEffect(() => {
     if (!isStaffOrAdmin) return;
     loadChatRooms();
+    loadPaymentMethods();
   }, [isStaffOrAdmin]);
 
   useEffect(() => {
     setStatusMessage('');
     setErrorMessage('');
-    setAuthError('');
     setAuthPassword('');
     setResetPasswordId(null);
     setResetPasswordValue('');
@@ -290,7 +358,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   useEffect(() => {
     if (!isStaffOrAdmin) return;
+    setErrorMessage('');
     if (tab === 'orders') loadOrders();
+    if (tab === 'payments') loadPaymentMethods();
     if (tab === 'chat') loadChatRooms();
     if (tab === 'staff' && isAdminOnly) loadStaffMembers();
   }, [isStaffOrAdmin, isAdminOnly, tab]);
@@ -400,7 +470,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const finalGaming = manualBenchOverride && newGamingScore ? Number(newGamingScore) : newAutoBenchmark.gaming_score;
       const finalProd = manualBenchOverride && newProdScore ? Number(newProdScore) : newAutoBenchmark.productivity_score;
 
-      const finalImageUrl = newImages.length > 0 ? newImages.join(',') : IMAGE_PRESETS[0].url;
+      const finalImageUrl = newImages.map((u) => u.trim()).filter(Boolean).join(',');
 
       await apiFetch('/api/admin/products', {
         method: 'POST',
@@ -466,11 +536,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setEditCondition(p.condition);
     setEditModelTag(p.model_tag);
     setEditPriceEgp(String(p.price_egp));
-    setEditImages(
-      p.image_url
-        ? p.image_url.split(',').map((s) => s.trim()).filter(Boolean)
-        : []
-    );
+    setEditImages(getProductImages(p.image_url));
     setEditInStock(p.in_stock);
     setEditCustomizable(p.customizable);
     setEditCpu(p.cpu || '');
@@ -498,8 +564,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       const finalProd =
         editManualBench && editProdScore ? Number(editProdScore) : editAutoBenchmark.productivity_score;
 
-      const finalImageUrl =
-        editImages.length > 0 ? editImages.join(',') : editingProduct.image_url;
+      const finalImageUrl = editImages.map((u) => u.trim()).filter(Boolean).join(',');
 
       await apiFetch(`/api/admin/products/${editingProduct.id}`, {
         method: 'PATCH',
@@ -578,17 +643,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     e.preventDefault();
     if (!staffReply.trim() || !selectedRoomCode || sendingReply) return;
     setSendingReply(true);
+    setErrorMessage('');
     try {
-      await apiFetch('/api/chat/send', {
+      const res = await apiFetch<{ message: ChatMessage }>('/api/chat/send', {
         method: 'POST',
         body: JSON.stringify({
           roomCode: selectedRoomCode,
           senderType: 'staff',
-          senderName: user?.name || 'PC Zone Egypt Support',
+          senderName: user?.name || 'PC Zone Store Support',
           messageText: staffReply.trim(),
         }),
       });
       setStaffReply('');
+      if (res?.message) {
+        setRoomMessages((prev) =>
+          prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]
+        );
+      }
       await loadRoomMessages(selectedRoomCode);
       await loadChatRooms();
     } catch (err: any) {
@@ -712,27 +783,156 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const resetPaymentMethodForm = () => {
+    setEditingPmId(null);
+    setPmCode('');
+    setPmNameEn('');
+    setPmNameAr('');
+    setPmDescEn('');
+    setPmDescAr('');
+    setPmInstrEn('');
+    setPmInstrAr('');
+    setPmAccountLabelEn('');
+    setPmAccountLabelAr('');
+    setPmAccountValue('');
+    setPmIconType('custom');
+    setPmRequiresSenderName(false);
+    setPmRequiresSenderPhone(false);
+    setPmRequiresTxRef(false);
+    setPmRequiresScreenshot(false);
+    setPmIsActive(true);
+    setPmSortOrder('10');
+  };
+
+  const startEditPaymentMethod = (pm: PaymentMethodRecord) => {
+    setEditingPmId(pm.id);
+    setPmCode(pm.code);
+    setPmNameEn(pm.name_en);
+    setPmNameAr(pm.name_ar);
+    setPmDescEn(pm.description_en || '');
+    setPmDescAr(pm.description_ar || '');
+    setPmInstrEn(pm.instructions_en || '');
+    setPmInstrAr(pm.instructions_ar || '');
+    setPmAccountLabelEn(pm.account_label_en || '');
+    setPmAccountLabelAr(pm.account_label_ar || '');
+    setPmAccountValue(pm.account_value || '');
+    setPmIconType(pm.icon_type || 'custom');
+    setPmRequiresSenderName(Boolean(pm.requires_sender_name));
+    setPmRequiresSenderPhone(Boolean(pm.requires_sender_phone));
+    setPmRequiresTxRef(Boolean(pm.requires_tx_ref));
+    setPmRequiresScreenshot(Boolean(pm.requires_screenshot));
+    setPmIsActive(Boolean(pm.is_active));
+    setPmSortOrder(String(pm.sort_order ?? 10));
+  };
+
+  const handleSavePaymentMethod = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage('');
+    setStatusMessage('');
+    setPmSaving(true);
+    try {
+      const payload = {
+        code: pmCode.trim(),
+        name_en: pmNameEn.trim(),
+        name_ar: pmNameAr.trim() || pmNameEn.trim(),
+        description_en: pmDescEn.trim(),
+        description_ar: pmDescAr.trim(),
+        instructions_en: pmInstrEn.trim(),
+        instructions_ar: pmInstrAr.trim(),
+        account_label_en: pmAccountLabelEn.trim(),
+        account_label_ar: pmAccountLabelAr.trim(),
+        account_value: pmAccountValue.trim(),
+        icon_type: pmIconType,
+        requires_sender_name: pmRequiresSenderName,
+        requires_sender_phone: pmRequiresSenderPhone,
+        requires_tx_ref: pmRequiresTxRef,
+        requires_screenshot: pmRequiresScreenshot,
+        is_active: pmIsActive,
+        sort_order: Number(pmSortOrder) || 10,
+      };
+
+      if (editingPmId) {
+        await apiFetch(`/api/admin/payment-methods/${editingPmId}`, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+        setStatusMessage(
+          lang === 'ar' ? 'تم تحديث وسيلة الدفع بنجاح.' : 'Payment method updated successfully.'
+        );
+      } else {
+        await apiFetch('/api/admin/payment-methods', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        setStatusMessage(
+          lang === 'ar' ? 'تمت إضافة وسيلة الدفع الجديدة بنجاح.' : 'Payment method added successfully.'
+        );
+      }
+      resetPaymentMethodForm();
+      await loadPaymentMethods();
+      await onRefreshPaymentMethods?.();
+    } catch (err: any) {
+      await handleApiAuthOrError(
+        err,
+        lang === 'ar' ? 'فشل حفظ وسيلة الدفع.' : 'Failed to save payment method.'
+      );
+    } finally {
+      setPmSaving(false);
+    }
+  };
+
+  const handleTogglePaymentMethodActive = async (pm: PaymentMethodRecord) => {
+    setErrorMessage('');
+    setStatusMessage('');
+    try {
+      await apiFetch(`/api/admin/payment-methods/${pm.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ is_active: !pm.is_active }),
+      });
+      await loadPaymentMethods();
+      await onRefreshPaymentMethods?.();
+    } catch (err: any) {
+      await handleApiAuthOrError(err, 'Failed to update payment method');
+    }
+  };
+
+  const handleDeletePaymentMethod = async (id: number) => {
+    setErrorMessage('');
+    setStatusMessage('');
+    try {
+      await apiFetch(`/api/admin/payment-methods/${id}`, { method: 'DELETE' });
+      if (editingPmId === id) {
+        resetPaymentMethodForm();
+      }
+      setStatusMessage(lang === 'ar' ? 'تم حذف وسيلة الدفع.' : 'Payment method deleted.');
+      await loadPaymentMethods();
+      await onRefreshPaymentMethods?.();
+    } catch (err: any) {
+      await handleApiAuthOrError(err, 'Failed to delete payment method');
+    }
+  };
+
   if (!isStaffOrAdmin) {
     return (
       <section className="max-w-md mx-auto px-4 py-12">
         <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-lg p-6 sm:p-8 space-y-5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <ShieldCheck className="w-6 h-6 text-purple-700 dark:text-purple-400" />
+              <ShieldCheck className="w-6 h-6 text-[#1d8cd8]" />
               <h1 className="text-xl font-extrabold text-slate-900 dark:text-white">
                 {needsSetup
                   ? lang === 'ar'
                     ? 'إعداد حساب المدير لأول مرة'
                     : 'First-Run Admin Setup'
                   : lang === 'ar'
-                    ? 'دخول لوحة الإدارة وفريق الدعم'
-                    : 'Admin & Staff Sign In'}
+                    ? 'دخول لوحة إدارة PC Zone Store'
+                    : 'PC Zone Store Admin Sign In'}
               </h1>
             </div>
             <button
               type="button"
               onClick={onBackToStore}
-              className="text-xs font-bold text-purple-700 dark:text-purple-400 hover:underline cursor-pointer"
+              className="text-xs font-bold text-[#1d8cd8] hover:underline cursor-pointer"
             >
               {lang === 'ar' ? 'المتجر' : 'Store'}
             </button>
@@ -741,8 +941,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
             {needsSetup
               ? lang === 'ar'
-                ? 'أنشئ حساب مدير المتجر الأول لإدارة المنتجات والمخزون والطلبات والدردشة المباشرة.'
-                : 'Create the initial Store Admin account to manage products, stock availability, orders, and live chat.'
+                ? 'أنشئ حساب مدير المتجر الأول لإدارة المنتجات والمخزون وطرق الدفع والطلبات والدردشة المباشرة.'
+                : 'Create the initial Store Admin account to manage products, stock availability, payment methods, orders, and live chat.'
               : lang === 'ar'
                 ? 'هذه المنطقة مخصصة للإدارة وفريق الدعم فقط. سجّل الدخول للوصول إلى لوحة التحكم.'
                 : 'Restricted to Store Administrators and Support Staff. Sign in with your staff or admin credentials.'}
@@ -779,7 +979,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <input
                 type="email"
                 required
-                placeholder="admin@pczoneegypt.com"
+                placeholder="admin@pczonestore.com"
                 value={authEmail}
                 onChange={(e) => setAuthEmail(e.target.value)}
                 className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm"
@@ -801,7 +1001,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <button
               type="submit"
               disabled={authLoading}
-              className="w-full py-3 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-sm cursor-pointer disabled:opacity-60"
+              className="w-full py-3 rounded-xl bg-[#1d8cd8] hover:bg-[#1778bc] text-white font-bold text-sm cursor-pointer disabled:opacity-60"
             >
               {authLoading
                 ? lang === 'ar'
@@ -838,10 +1038,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </button>
           <div>
             <h1 className="text-lg sm:text-xl font-extrabold text-slate-900 dark:text-white">
-              {lang === 'ar' ? 'لوحة تحكم بي سي زون إيجيبت' : 'PC Zone Egypt Admin & Staff Dashboard'}
+              {lang === 'ar' ? 'لوحة تحكم PC Zone Store' : 'PC Zone Store Admin & Staff Dashboard'}
             </h1>
             <p className="text-xs text-slate-500">
-              {user.name} ({user.email}) · <span className="uppercase font-bold text-purple-600">{user.role}</span>
+              {user.name} ({user.email}) · <span className="uppercase font-bold text-[#1d8cd8]">{user.role}</span>
             </p>
           </div>
         </div>
@@ -852,7 +1052,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             onClick={() => setTab('products')}
             className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
               tab === 'products'
-                ? 'bg-purple-700 text-white'
+                ? 'bg-[#102944] text-white'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
             }`}
           >
@@ -865,7 +1065,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             onClick={() => setTab('orders')}
             className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
               tab === 'orders'
-                ? 'bg-purple-700 text-white'
+                ? 'bg-[#102944] text-white'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
             }`}
           >
@@ -875,10 +1075,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
           <button
             type="button"
+            onClick={() => setTab('payments')}
+            className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+              tab === 'payments'
+                ? 'bg-[#102944] text-white'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+            }`}
+          >
+            <CreditCard className="w-4 h-4" />
+            <span>{lang === 'ar' ? 'طرق الدفع' : 'Payment Methods'}</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => setTab('chat')}
             className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
               tab === 'chat'
-                ? 'bg-purple-700 text-white'
+                ? 'bg-[#102944] text-white'
                 : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
             }`}
           >
@@ -894,7 +1107,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               onClick={() => setTab('staff')}
               className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
                 tab === 'staff'
-                  ? 'bg-purple-700 text-white'
+                  ? 'bg-[#102944] text-white'
                   : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
               }`}
             >
@@ -1081,10 +1294,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
                     {newImages.map((imgUrl, idx) => (
                       <div
-                        key={idx}
+                        key={`${imgUrl}-${idx}`}
                         className="relative group aspect-square rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-1 flex items-center justify-center overflow-hidden"
                       >
-                        <img src={imgUrl} alt={`Preview ${idx + 1}`} className="w-full h-full object-contain" />
+                        <img
+                          src={imgUrl}
+                          alt={`Preview ${idx + 1}`}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-contain"
+                        />
                         <button
                           type="button"
                           onClick={() => handleRemoveImage(idx, false)}
@@ -1326,15 +1544,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     const est = estimateHardwareBenchmark(p);
                     const score = p.benchmark_score || est.benchmark_score;
                     const tier = (p.performance_tier || est.performance_tier) as PerformanceTier;
+                    const primaryImg = getPrimaryProductImage(p.image_url);
                     return (
                       <tr key={p.id} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/30">
                         <td className="py-3 px-4 max-w-md">
                           <div className="flex items-center gap-3">
-                            <img
-                              src={p.image_url}
-                              alt={p.name_en}
-                              className="w-12 h-10 object-contain bg-white rounded-lg p-0.5 border border-slate-100 shrink-0"
-                            />
+                            {primaryImg ? (
+                              <img
+                                src={primaryImg}
+                                alt={p.name_en}
+                                referrerPolicy="no-referrer"
+                                className="w-12 h-10 object-contain bg-white rounded-lg p-0.5 border border-slate-100 shrink-0"
+                              />
+                            ) : (
+                              <div className="w-12 h-10 flex items-center justify-center bg-slate-100 dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 text-purple-400 shrink-0">
+                                <Monitor className="w-5 h-5" />
+                              </div>
+                            )}
                             <div className="min-w-0">
                               <div className="font-bold text-slate-900 dark:text-white truncate">
                                 {lang === 'ar' ? p.name_ar : p.name_en}
@@ -1491,11 +1717,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
                     <div>
                       <strong>{lang === 'ar' ? 'الدفع:' : 'Payment:'}</strong>{' '}
-                      {order.payment_method === 'mobile_wallet'
-                        ? order.wallet_provider.replace('_', ' ')
-                        : order.payment_method}
-                      {order.payment_sender_name && ` · ${lang === 'ar' ? 'حساب انستا باي' : 'InstaPay'}: ${order.payment_sender_name}`}
-                      {(order.payment_sender_phone || order.sender_phone) && ` · ${lang === 'ar' ? 'رقم المحفظة' : 'Wallet'}: ${order.payment_sender_phone || order.sender_phone}`}
+                      {order.payment_method === 'visa_mastercard'
+                        ? lang === 'ar'
+                          ? 'فيزا / ماستركارد'
+                          : 'Visa & Mastercard'
+                        : order.payment_method === 'instapay'
+                          ? 'InstaPay'
+                          : order.payment_method === 'cod'
+                            ? lang === 'ar'
+                              ? 'الدفع عند الاستلام'
+                              : 'Cash on Delivery'
+                            : order.payment_method}
+                      {order.wallet_provider && ` · ${order.wallet_provider}`}
+                      {order.payment_sender_name &&
+                        ` · ${
+                          order.payment_method === 'visa_mastercard'
+                            ? lang === 'ar'
+                              ? 'حامل البطاقة'
+                              : 'Cardholder'
+                            : lang === 'ar'
+                              ? 'المرسل'
+                              : 'Sender'
+                        }: ${order.payment_sender_name}`}
+                      {(order.payment_sender_phone || order.sender_phone) &&
+                        ` · ${order.payment_sender_phone || order.sender_phone}`}
                       {order.tx_reference && ` · Ref: ${order.tx_reference}`}
                     </div>
                   </div>
@@ -1550,6 +1795,365 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               ))}
             </div>
           )}
+        </div>
+      )}
+
+      {/* TAB: PAYMENT METHODS MANAGER */}
+      {tab === 'payments' && (
+        <div className="space-y-6">
+          <form
+            onSubmit={handleSavePaymentMethod}
+            className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
+                <CreditCard className="w-4 h-4 text-[#1d8cd8]" />
+                <span>
+                  {editingPmId
+                    ? lang === 'ar'
+                      ? 'تعديل وسيلة الدفع'
+                      : 'Edit Payment Method'
+                    : lang === 'ar'
+                      ? 'إضافة وسيلة دفع جديدة'
+                      : 'Add New Payment Method'}
+                </span>
+              </h2>
+              {editingPmId && (
+                <button
+                  type="button"
+                  onClick={resetPaymentMethodForm}
+                  className="text-xs font-bold text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                >
+                  {lang === 'ar' ? 'إلغاء التعديل' : 'Cancel Edit'}
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div>
+                <label className="block text-xs font-bold mb-1">
+                  {lang === 'ar' ? 'الكود البرمجي (مثل bank_transfer) *' : 'Method Code (e.g. bank_transfer) *'}
+                </label>
+                <input
+                  type="text"
+                  required
+                  disabled={Boolean(editingPmId)}
+                  value={pmCode}
+                  onChange={(e) => setPmCode(e.target.value)}
+                  placeholder="bank_transfer"
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-mono-num disabled:opacity-60"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold mb-1">
+                  {lang === 'ar' ? 'الاسم (إنجليزي) *' : 'Display Name (EN) *'}
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={pmNameEn}
+                  onChange={(e) => setPmNameEn(e.target.value)}
+                  placeholder="Bank Transfer (CIB / NBE)"
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold mb-1">
+                  {lang === 'ar' ? 'الاسم (عربي)' : 'Display Name (AR)'}
+                </label>
+                <input
+                  type="text"
+                  value={pmNameAr}
+                  onChange={(e) => setPmNameAr(e.target.value)}
+                  placeholder="تحويل بنكي (CIB / الأهلي)"
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-xs font-bold mb-1">
+                    {lang === 'ar' ? 'الأيقونة' : 'Icon Type'}
+                  </label>
+                  <select
+                    value={pmIconType}
+                    onChange={(e) => setPmIconType(e.target.value as 'instapay' | 'card' | 'cod' | 'custom')}
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-2 text-xs"
+                  >
+                    <option value="instapay">InstaPay</option>
+                    <option value="card">Card / Visa</option>
+                    <option value="cod">COD</option>
+                    <option value="custom">Custom</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold mb-1">
+                    {lang === 'ar' ? 'الترتيب' : 'Order'}
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={999}
+                    value={pmSortOrder}
+                    onChange={(e) => setPmSortOrder(e.target.value)}
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-2 text-xs font-mono-num"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold mb-1">
+                  {lang === 'ar' ? 'الوصف المختصر (إنجليزي)' : 'Short Description (EN)'}
+                </label>
+                <input
+                  type="text"
+                  value={pmDescEn}
+                  onChange={(e) => setPmDescEn(e.target.value)}
+                  placeholder="Direct bank transfer"
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold mb-1">
+                  {lang === 'ar' ? 'الوصف المختصر (عربي)' : 'Short Description (AR)'}
+                </label>
+                <input
+                  type="text"
+                  value={pmDescAr}
+                  onChange={(e) => setPmDescAr(e.target.value)}
+                  placeholder="تحويل بنكي مباشر"
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold mb-1">
+                  {lang === 'ar' ? 'عنوان الحساب / المرجع (إنجليزي)' : 'Account Label (EN)'}
+                </label>
+                <input
+                  type="text"
+                  value={pmAccountLabelEn}
+                  onChange={(e) => setPmAccountLabelEn(e.target.value)}
+                  placeholder="Account / IPA / IBAN"
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold mb-1">
+                  {lang === 'ar' ? 'قيمة الحساب (تظهر للعميل)' : 'Account Value (Shown at Checkout)'}
+                </label>
+                <input
+                  type="text"
+                  value={pmAccountValue}
+                  onChange={(e) => setPmAccountValue(e.target.value)}
+                  placeholder="pczonestore@instapay"
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-mono-num"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold mb-1">
+                  {lang === 'ar' ? 'التعليمات للعميل (إنجليزي)' : 'Customer Instructions (EN)'}
+                </label>
+                <input
+                  type="text"
+                  value={pmInstrEn}
+                  onChange={(e) => setPmInstrEn(e.target.value)}
+                  placeholder="Transfer the total amount and attach confirmation..."
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-bold mb-1">
+                  {lang === 'ar' ? 'التعليمات للعميل (عربي)' : 'Customer Instructions (AR)'}
+                </label>
+                <input
+                  type="text"
+                  value={pmInstrAr}
+                  onChange={(e) => setPmInstrAr(e.target.value)}
+                  placeholder="حول إجمالي المبلغ وأرفق صورة التحويل..."
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
+              <div className="flex flex-wrap items-center gap-4 text-xs font-bold">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={pmIsActive}
+                    onChange={(e) => setPmIsActive(e.target.checked)}
+                    className="w-4 h-4 accent-[#1d8cd8]"
+                  />
+                  <span>{lang === 'ar' ? 'مفعل في الدفع' : 'Active at Checkout'}</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={pmRequiresSenderName}
+                    onChange={(e) => setPmRequiresSenderName(e.target.checked)}
+                    className="w-4 h-4 accent-[#1d8cd8]"
+                  />
+                  <span>{lang === 'ar' ? 'يتطلب اسم المرسل' : 'Require Sender Name'}</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={pmRequiresSenderPhone}
+                    onChange={(e) => setPmRequiresSenderPhone(e.target.checked)}
+                    className="w-4 h-4 accent-[#1d8cd8]"
+                  />
+                  <span>{lang === 'ar' ? 'يتطلب رقم الهاتف' : 'Require Phone'}</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={pmRequiresTxRef}
+                    onChange={(e) => setPmRequiresTxRef(e.target.checked)}
+                    className="w-4 h-4 accent-[#1d8cd8]"
+                  />
+                  <span>{lang === 'ar' ? 'يتطلب رقم مرجعي' : 'Require Ref #'}</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={pmRequiresScreenshot}
+                    onChange={(e) => setPmRequiresScreenshot(e.target.checked)}
+                    className="w-4 h-4 accent-[#1d8cd8]"
+                  />
+                  <span>{lang === 'ar' ? 'يتطلب سكرين شوت' : 'Require Screenshot'}</span>
+                </label>
+              </div>
+
+              <button
+                type="submit"
+                disabled={pmSaving}
+                className="px-5 py-2.5 rounded-xl bg-[#1d8cd8] hover:bg-[#1778bc] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+              >
+                {pmSaving
+                  ? lang === 'ar'
+                    ? 'جاري الحفظ...'
+                    : 'Saving...'
+                  : editingPmId
+                    ? lang === 'ar'
+                      ? 'حفظ التعديلات'
+                      : 'Update Payment Method'
+                    : lang === 'ar'
+                      ? 'إضافة وسيلة الدفع'
+                      : 'Add Payment Method'}
+              </button>
+            </div>
+          </form>
+
+          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-extrabold">
+                {lang === 'ar' ? 'وسائل الدفع المفعلة والمتاحة' : 'Configured Payment Methods'} (
+                {paymentMethods.length})
+              </h3>
+              <button
+                type="button"
+                onClick={loadPaymentMethods}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>{lang === 'ar' ? 'تحديث' : 'Refresh'}</span>
+              </button>
+            </div>
+
+            {pmLoading ? (
+              <p className="text-xs text-slate-500">{lang === 'ar' ? 'جاري التحميل...' : 'Loading...'}</p>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {paymentMethods.map((pm) => (
+                  <div
+                    key={pm.id}
+                    className="py-3.5 flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-bold text-sm text-slate-900 dark:text-white">
+                          {lang === 'ar' ? pm.name_ar : pm.name_en}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-[10px] font-mono-num font-bold text-slate-600 dark:text-slate-300">
+                          {pm.code}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            pm.is_active
+                              ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+                          }`}
+                        >
+                          {pm.is_active
+                            ? lang === 'ar'
+                              ? 'مفعل'
+                              : 'Active'
+                            : lang === 'ar'
+                              ? 'معطل'
+                              : 'Disabled'}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-500">
+                        {lang === 'ar' ? pm.description_ar : pm.description_en}
+                        {pm.account_value && (
+                          <span className="ms-2 font-mono-num font-bold text-[#1d8cd8]">
+                            · {pm.account_value}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleTogglePaymentMethodActive(pm)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
+                          pm.is_active
+                            ? 'border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300 hover:bg-amber-50'
+                            : 'border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-50'
+                        }`}
+                      >
+                        {pm.is_active
+                          ? lang === 'ar'
+                            ? 'تعطيل'
+                            : 'Disable'
+                          : lang === 'ar'
+                            ? 'تفعيل'
+                            : 'Enable'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => startEditPaymentMethod(pm)}
+                        aria-label={`Edit payment method ${pm.code}`}
+                        className="p-2 rounded-lg text-[#1d8cd8] hover:bg-sky-50 dark:hover:bg-slate-800 cursor-pointer"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+
+                      {pm.code !== 'cod' && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePaymentMethod(pm.id)}
+                          aria-label={`Delete payment method ${pm.code}`}
+                          className="p-2 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -1741,7 +2345,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   required
                   value={staffEmail}
                   onChange={(e) => setStaffEmail(e.target.value)}
-                  placeholder="support@pczoneegypt.com"
+                  placeholder="support@pczonestore.com"
                   className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm"
                 />
               </div>
@@ -2073,10 +2677,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
                     {editImages.map((imgUrl, idx) => (
                       <div
-                        key={idx}
+                        key={`${imgUrl}-${idx}`}
                         className="relative group aspect-square rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-1 flex items-center justify-center overflow-hidden"
                       >
-                        <img src={imgUrl} alt={`Edit Preview ${idx + 1}`} className="w-full h-full object-contain" />
+                        <img
+                          src={imgUrl}
+                          alt={`Edit Preview ${idx + 1}`}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-contain"
+                        />
                         <button
                           type="button"
                           onClick={() => handleRemoveImage(idx, true)}

@@ -1,23 +1,25 @@
-# Betar Store cPanel public_html Apache Configuration
+# PC Zone Store cPanel public_html Apache Configuration
 <IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteBase /
 
-  # Do not rewrite /api requests (handled by cPanel Node.js Application or ProxyPass)
+  # Do not rewrite /api, /uploads, or /brands requests
   RewriteRule ^api/ - [L]
+  RewriteRule ^uploads/ - [L]
+  RewriteRule ^brands/ - [L]
 
   # Serve existing files and directories directly
   RewriteCond %{REQUEST_FILENAME} -f [OR]
   RewriteCond %{REQUEST_FILENAME} -d
   RewriteRule ^ - [L]
 
-  # Fallback all other routes to React SPA index.html
+  # Fallback all SPA routes (/admin, /product/:id, etc.) to index.html
   RewriteRule ^ index.html [L]
 </IfModule>
 
 <IfModule mod_headers.c>
-  # Ensure Service Worker is never aggressively cached
-  <FilesMatch "^(sw\.js|registerSW\.js|manifest\.webmanifest)$">
+  # Ensure Service Worker and Web App Manifest are never aggressively cached
+  <FilesMatch "^(sw\.js|registerSW\.js|manifest\.webmanifest|manifest\.json)$">
     Header set Cache-Control "no-cache, no-store, must-revalidate"
   </FilesMatch>
 </IfModule>

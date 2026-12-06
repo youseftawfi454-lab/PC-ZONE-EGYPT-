@@ -1,14 +1,30 @@
-import React, { useEffect, useState } from 'react';
-import { Banknote, CheckCircle2, Copy, Smartphone, Trash2, Upload, Wallet, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Banknote,
+  CheckCircle2,
+  Copy,
+  CreditCard,
+  ShieldCheck,
+  Smartphone,
+  Trash2,
+  Upload,
+  Wallet,
+  X,
+} from 'lucide-react';
 import { EGYPT_CITIES, TEXT, type Lang } from '../i18n/translations.ts';
-import { apiFetch, type ApiUser, type OrderRecord, type PaymentConfig } from '../lib/api.ts';
+import {
+  apiFetch,
+  type ApiUser,
+  type OrderRecord,
+  type PaymentConfig,
+  type PaymentMethodRecord,
+} from '../lib/api.ts';
 import {
   calculateOrderTotals,
   formatEgpPrice,
   validateCheckoutInput,
   type CartItem,
   type PaymentMethod,
-  type WalletProvider,
 } from '../shared/catalogLogic.ts';
 
 interface CheckoutModalProps {
@@ -18,9 +34,73 @@ interface CheckoutModalProps {
   couponCode: string;
   user: ApiUser | null;
   paymentConfig: PaymentConfig;
+  paymentMethods?: PaymentMethodRecord[];
   onClose: () => void;
   onOrderSuccess: (order: OrderRecord) => void;
 }
+
+const FALLBACK_PAYMENT_METHODS: PaymentMethodRecord[] = [
+  {
+    id: 1,
+    code: 'instapay',
+    name_en: 'InstaPay',
+    name_ar: 'إنستاباي (InstaPay)',
+    description_en: 'Instant IPA transfer',
+    description_ar: 'تحويل فوري عبر إنستاباي',
+    instructions_en: 'Transfer to our InstaPay handle and attach your transfer screenshot.',
+    instructions_ar: 'حوّل المبلغ إلى حساب إنستاباي وأرفق سكرين التحويل.',
+    account_label_en: 'InstaPay Handle (IPA)',
+    account_label_ar: 'حساب إنستاباي للتحويل',
+    account_value: 'pczonestore@instapay',
+    icon_type: 'instapay',
+    requires_sender_name: true,
+    requires_sender_phone: false,
+    requires_tx_ref: false,
+    requires_screenshot: true,
+    is_active: true,
+    sort_order: 1,
+  },
+  {
+    id: 2,
+    code: 'visa_mastercard',
+    name_en: 'Visa & Mastercard',
+    name_ar: 'فيزا وماستركارد',
+    description_en: 'Bank Card Payment',
+    description_ar: 'بطاقة بنكية Visa / Mastercard',
+    instructions_en: 'Enter cardholder name and last 4 digits of your card for order verification.',
+    instructions_ar: 'أدخل اسم حامل البطاقة وآخر 4 أرقام من البطاقة لتأكيد الطلب.',
+    account_label_en: 'Accepted Cards',
+    account_label_ar: 'البطاقات المقبولة',
+    account_value: 'VISA / MASTERCARD (EGP)',
+    icon_type: 'card',
+    requires_sender_name: true,
+    requires_sender_phone: false,
+    requires_tx_ref: false,
+    requires_screenshot: false,
+    is_active: true,
+    sort_order: 2,
+  },
+  {
+    id: 3,
+    code: 'cod',
+    name_en: 'Cash on Delivery',
+    name_ar: 'الدفع عند الاستلام',
+    description_en: 'Pay cash to courier',
+    description_ar: 'نقداً عند استلام الطلب',
+    instructions_en: 'Inspect your order on delivery before paying cash to the courier.',
+    instructions_ar: 'يمكنك فحص الجهاز والتأكد من مطابقته للمواصفات قبل الدفع نقداً للمندوب.',
+    account_label_en: '',
+    account_label_ar: '',
+    account_value: '',
+    icon_type: 'cod',
+    requires_sender_name: false,
+    requires_sender_phone: false,
+    requires_tx_ref: false,
+    requires_screenshot: false,
+    is_active: true,
+    sort_order: 3,
+  },
+];
 
 export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   open,
@@ -29,6 +109,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   couponCode,
   user,
   paymentConfig,
+  paymentMethods,
   onClose,
   onOrderSuccess,
 }) => {
@@ -40,10 +121,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [address, setAddress] = useState('');
   const [notes, setNotes] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('instapay');
-  const [walletProvider, setWalletProvider] = useState<WalletProvider>('vodafone_cash');
-  const [senderPhone, setSenderPhone] = useState('');
   const [paymentSenderName, setPaymentSenderName] = useState('');
   const [paymentSenderPhone, setPaymentSenderPhone] = useState('');
+  const [cardLast4, setCardLast4] = useState('');
   const [paymentScreenshotUrl, setPaymentScreenshotUrl] = useState('');
   const [uploadingScreenshot, setUploadingScreenshot] = useState(false);
   const [screenshotError, setScreenshotError] = useState('');
@@ -52,6 +132,30 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [copiedKey, setCopiedKey] = useState('');
   const [confirmedOrder, setConfirmedOrder] = useState<OrderRecord | null>(null);
+
+  const activeMethods = useMemo(() => {
+    const source = paymentMethods && paymentMethods.length > 0 ? paymentMethods : FALLBACK_PAYMENT_METHODS;
+    return source
+      .filter((m) => m.is_active && m.code.toLowerCase() !== 'mobile_wallet')
+      .sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
+  }, [paymentMethods]);
+
+  const selectedMethodConfig = useMemo(
+    () =>
+      activeMethods.find((m) => m.code.toLowerCase() === String(paymentMethod).toLowerCase()) ||
+      activeMethods[0] ||
+      FALLBACK_PAYMENT_METHODS[0],
+    [activeMethods, paymentMethod]
+  );
+
+  useEffect(() => {
+    if (activeMethods.length > 0) {
+      const stillValid = activeMethods.some((m) => m.code.toLowerCase() === String(paymentMethod).toLowerCase());
+      if (!stillValid) {
+        setPaymentMethod(activeMethods[0].code);
+      }
+    }
+  }, [activeMethods, paymentMethod]);
 
   const prevUserIdRef = React.useRef<number | null>(user?.id ?? null);
 
@@ -84,12 +188,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     couponCode
   );
 
-  const activeWalletNumber =
-    walletProvider === 'vodafone_cash'
-      ? paymentConfig.vodafoneCashNumber
-      : walletProvider === 'etisalat_cash'
-        ? paymentConfig.etisalatCashNumber
-        : paymentConfig.orangeCashNumber;
+  const activeCode = selectedMethodConfig.code.toLowerCase();
+  const displayAccountValue =
+    activeCode === 'instapay'
+      ? selectedMethodConfig.account_value || paymentConfig.instapayHandle
+      : selectedMethodConfig.account_value;
 
   const copyValue = (key: string, value: string) => {
     navigator.clipboard?.writeText(value).catch(() => {});
@@ -116,7 +219,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       setScreenshotError(
         lang === 'ar'
           ? 'فشل رفع سكرين التحويل. يرجى التأكد من اختيار صورة صحيحة.'
-          : (err.message || 'Failed to upload screenshot.')
+          : err.message || 'Failed to upload screenshot.'
       );
     } finally {
       setUploadingScreenshot(false);
@@ -128,22 +231,21 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     e.preventDefault();
     setErrorMsg('');
 
-    const effectiveSenderPhone = paymentMethod === 'mobile_wallet' ? (paymentSenderPhone || senderPhone) : '';
-
     const validation = validateCheckoutInput({
       customerName,
       customerPhone,
       customerEmail,
       city,
       address,
-      paymentMethod,
-      walletProvider: paymentMethod === 'mobile_wallet' ? walletProvider : '',
-      senderPhone: effectiveSenderPhone,
+      paymentMethod: activeCode,
+      senderPhone: paymentSenderPhone,
       txReference,
       couponCode,
-      paymentSenderName: paymentMethod === 'instapay' ? paymentSenderName : '',
-      paymentSenderPhone: effectiveSenderPhone,
+      paymentSenderName,
+      paymentSenderPhone,
       paymentScreenshotUrl,
+      cardLast4: activeCode === 'visa_mastercard' ? cardLast4 : undefined,
+      methodConfig: selectedMethodConfig,
     });
 
     if (!validation.valid) {
@@ -162,11 +264,11 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
           city,
           address,
           notes,
-          paymentMethod,
-          walletProvider: paymentMethod === 'mobile_wallet' ? walletProvider : '',
-          senderPhone: effectiveSenderPhone,
-          paymentSenderName: paymentMethod === 'instapay' ? paymentSenderName : '',
-          paymentSenderPhone: effectiveSenderPhone,
+          paymentMethod: activeCode,
+          senderPhone: paymentSenderPhone,
+          paymentSenderName,
+          paymentSenderPhone,
+          cardLast4: activeCode === 'visa_mastercard' ? cardLast4 : undefined,
           paymentScreenshotUrl,
           txReference,
           couponCode,
@@ -196,6 +298,13 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
     setConfirmedOrder(null);
     setErrorMsg('');
     onClose();
+  };
+
+  const renderMethodIcon = (iconType: PaymentMethodRecord['icon_type']) => {
+    if (iconType === 'instapay') return <Smartphone className="w-5 h-5 text-purple-600 mb-1.5" />;
+    if (iconType === 'card') return <CreditCard className="w-5 h-5 text-[#1d8cd8] mb-1.5" />;
+    if (iconType === 'cod') return <Banknote className="w-5 h-5 text-emerald-600 mb-1.5" />;
+    return <Wallet className="w-5 h-5 text-amber-600 mb-1.5" />;
   };
 
   return (
@@ -230,8 +339,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               <CheckCircle2 className="w-12 h-12 text-emerald-600 mx-auto" />
               <p className="text-sm font-semibold text-emerald-800 dark:text-emerald-300">
                 {lang === 'ar'
-                  ? 'شكراً لتسوقك من بي سي زون إيجيبت. تم تسجيل طلبك في قاعدة البيانات.'
-                  : 'Thank you for shopping with PC Zone Egypt. Your order is saved.'}
+                  ? 'شكراً لتسوقك من PC Zone Store. تم تسجيل طلبك في قاعدة البيانات.'
+                  : 'Thank you for shopping with PC Zone Store. Your order is saved.'}
               </p>
               <div className="text-xl font-extrabold text-slate-900 dark:text-white font-mono-num">
                 {confirmedOrder.order_code}
@@ -250,14 +359,14 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               <div className="flex justify-between">
                 <span className="text-slate-500">{lang === 'ar' ? 'طريقة الدفع' : 'Payment'}</span>
                 <span className="font-bold uppercase">
-                  {confirmedOrder.payment_method === 'mobile_wallet'
-                    ? `${confirmedOrder.wallet_provider.replace('_', ' ')}`
+                  {confirmedOrder.payment_method === 'visa_mastercard'
+                    ? 'Visa / Mastercard'
                     : confirmedOrder.payment_method}
                 </span>
               </div>
               <div className="flex justify-between text-base font-extrabold pt-2 border-t border-slate-100 dark:border-slate-800">
                 <span>{t.total}</span>
-                <span className="text-purple-700 dark:text-purple-400 font-mono-num">
+                <span className="text-[#1565a8] dark:text-sky-400 font-mono-num">
                   {formatEgpPrice(confirmedOrder.total_egp)}
                 </span>
               </div>
@@ -266,7 +375,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             <button
               type="button"
               onClick={handleCloseModal}
-              className="w-full py-3 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-sm cursor-pointer"
+              className="w-full py-3 rounded-xl bg-[#0f3860] hover:bg-[#1d8cd8] text-white font-bold text-sm cursor-pointer"
             >
               {lang === 'ar' ? 'العودة للمتجر' : 'Back to Store'}
             </button>
@@ -293,7 +402,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   required
                   value={customerName}
                   onChange={(e) => setCustomerName(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm focus:outline-none focus:border-purple-600"
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#1d8cd8]"
                 />
               </div>
 
@@ -307,7 +416,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   placeholder="01012345678"
                   value={customerPhone}
                   onChange={(e) => setCustomerPhone(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-mono-num focus:outline-none focus:border-purple-600"
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm font-mono-num focus:outline-none focus:border-[#1d8cd8]"
                 />
               </div>
 
@@ -319,7 +428,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   type="email"
                   value={customerEmail}
                   onChange={(e) => setCustomerEmail(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm focus:outline-none focus:border-purple-600"
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#1d8cd8]"
                 />
               </div>
 
@@ -330,7 +439,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                 <select
                   value={city}
                   onChange={(e) => setCity(e.target.value)}
-                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm focus:outline-none focus:border-purple-600"
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#1d8cd8]"
                 >
                   {EGYPT_CITIES.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -350,113 +459,220 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   value={address}
                   onChange={(e) => setAddress(e.target.value)}
                   placeholder={lang === 'ar' ? 'الحي، الشارع، رقم العقار، الشقة' : 'District, Street, Building, Apartment'}
-                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm focus:outline-none focus:border-purple-600"
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#1d8cd8]"
                 />
               </div>
             </div>
 
-            {/* Egyptian Payment Methods */}
+            {/* Dynamic Payment Methods */}
             <div className="space-y-3">
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                {lang === 'ar' ? 'اختر طريقة الدفع في مصر *' : 'Select Egyptian Payment Method *'}
+                {lang === 'ar' ? 'اختر طريقة الدفع *' : 'Select Payment Method *'}
               </label>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('instapay')}
-                  className={`p-3 rounded-2xl border text-start transition-colors cursor-pointer ${
-                    paymentMethod === 'instapay'
-                      ? 'border-purple-600 bg-purple-50 dark:bg-purple-950/50'
-                      : 'border-slate-200 dark:border-slate-700'
-                  }`}
-                >
-                  <Smartphone className="w-5 h-5 text-purple-700 dark:text-purple-400 mb-1.5" />
-                  <div className="text-sm font-extrabold text-slate-900 dark:text-white">
-                    {lang === 'ar' ? 'انستا باي' : 'InstaPay'}
-                  </div>
-                  <div className="text-[11px] text-slate-500">
-                    {lang === 'ar' ? 'تحويل فوري' : 'Instant IPA transfer'}
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('mobile_wallet')}
-                  className={`p-3 rounded-2xl border text-start transition-colors cursor-pointer ${
-                    paymentMethod === 'mobile_wallet'
-                      ? 'border-purple-600 bg-purple-50 dark:bg-purple-950/50'
-                      : 'border-slate-200 dark:border-slate-700'
-                  }`}
-                >
-                  <Wallet className="w-5 h-5 text-rose-600 mb-1.5" />
-                  <div className="text-sm font-extrabold text-slate-900 dark:text-white">
-                    {lang === 'ar' ? 'محفظة إلكترونية' : 'Mobile Wallet'}
-                  </div>
-                  <div className="text-[11px] text-slate-500">
-                    {lang === 'ar' ? 'فودافون / اتصالات / أورنج' : 'Vodafone / Etisalat / Orange'}
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setPaymentMethod('cod')}
-                  className={`p-3 rounded-2xl border text-start transition-colors cursor-pointer ${
-                    paymentMethod === 'cod'
-                      ? 'border-purple-600 bg-purple-50 dark:bg-purple-950/50'
-                      : 'border-slate-200 dark:border-slate-700'
-                  }`}
-                >
-                  <Banknote className="w-5 h-5 text-emerald-600 mb-1.5" />
-                  <div className="text-sm font-extrabold text-slate-900 dark:text-white">
-                    {lang === 'ar' ? 'الدفع عند الاستلام' : 'Cash on Delivery'}
-                  </div>
-                  <div className="text-[11px] text-slate-500">
-                    {lang === 'ar' ? 'نقداً للمندوب' : 'Pay cash to courier'}
-                  </div>
-                </button>
+                {activeMethods.map((method) => {
+                  const isSelected = activeCode === method.code.toLowerCase();
+                  return (
+                    <button
+                      key={method.code}
+                      type="button"
+                      onClick={() => {
+                        setPaymentMethod(method.code);
+                        setErrorMsg('');
+                      }}
+                      className={`p-3 rounded-2xl border text-start transition-colors cursor-pointer ${
+                        isSelected
+                          ? 'border-[#1d8cd8] bg-sky-50 dark:bg-sky-950/50 ring-1 ring-[#1d8cd8]/30'
+                          : 'border-slate-200 dark:border-slate-700 hover:border-sky-300'
+                      }`}
+                    >
+                      {renderMethodIcon(method.icon_type)}
+                      <div className="text-sm font-extrabold text-slate-900 dark:text-white">
+                        {lang === 'ar' ? method.name_ar : method.name_en}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {lang === 'ar' ? method.description_ar : method.description_en}
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
 
-              {/* InstaPay Transfer Box */}
-              {paymentMethod === 'instapay' && (
-                <div className="rounded-2xl border border-purple-200 dark:border-purple-800 bg-purple-50/60 dark:bg-purple-950/30 p-4 space-y-3.5">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div className="text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-200">
-                      {lang === 'ar' ? 'حساب انستا باي للتحويل:' : 'InstaPay Handle (IPA):'}{' '}
-                      <span className="font-mono-num font-extrabold text-purple-700 dark:text-purple-300">
-                        {paymentConfig.instapayHandle}
+              {/* Details Panel for Selected Payment Method */}
+              {activeCode === 'cod' ? (
+                <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/25 p-3.5 text-xs sm:text-sm text-emerald-800 dark:text-emerald-300 font-medium">
+                  {lang === 'ar'
+                    ? selectedMethodConfig.instructions_ar ||
+                      'يمكنك فحص الجهاز والتأكد من مطابقته للمواصفات قبل الدفع نقداً للمندوب.'
+                    : selectedMethodConfig.instructions_en ||
+                      'Inspect your order on delivery before paying cash to the courier.'}
+                </div>
+              ) : activeCode === 'visa_mastercard' ? (
+                <div className="rounded-2xl border border-sky-200 dark:border-sky-800 bg-sky-50/60 dark:bg-sky-950/30 p-4 space-y-3.5">
+                  <div className="flex items-start justify-between gap-2 flex-wrap">
+                    <div className="space-y-1">
+                      <div className="inline-flex items-center gap-1.5 text-xs font-extrabold text-[#0f3860] dark:text-sky-300">
+                        <ShieldCheck className="w-4 h-4" />
+                        <span>{lang === 'ar' ? 'الدفع ببطاقة فيزا أو ماستركارد' : 'Visa & Mastercard Card Payment'}</span>
+                      </div>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                        {lang === 'ar'
+                          ? selectedMethodConfig.instructions_ar ||
+                            'أدخل اسم حامل البطاقة وآخر 4 أرقام فقط للتحقق الأمني (لا تشارك رقم البطاقة الكامل أو CVV).'
+                          : selectedMethodConfig.instructions_en ||
+                            'Enter cardholder name and optional last 4 digits for verification (never enter full card number or CVV).'}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <span className="px-2 py-0.5 rounded bg-blue-900 text-white text-[10px] font-extrabold tracking-wider">
+                        VISA
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-rose-600 text-white text-[10px] font-extrabold tracking-wider">
+                        Mastercard
                       </span>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => copyValue('ipa', paymentConfig.instapayHandle)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold cursor-pointer"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>{copiedKey === 'ipa' ? (lang === 'ar' ? 'تم النسخ' : 'Copied') : (lang === 'ar' ? 'نسخ' : 'Copy')}</span>
-                    </button>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-200">
-                        {lang === 'ar' ? 'اسم الحساب المحوّل منه *' : 'Sender InstaPay Account Name *'}
+                        {lang === 'ar' ? 'اسم حامل البطاقة *' : 'Cardholder Name *'}
                       </label>
                       <input
                         type="text"
                         required
-                        placeholder={lang === 'ar' ? 'مثال: يوسف توفيق أو user@instapay' : 'e.g. Yousef Tawfik or user@instapay'}
+                        placeholder={lang === 'ar' ? 'مثال: يوسف توفيق' : 'e.g. Yousef Tawfik'}
                         value={paymentSenderName}
                         onChange={(e) => setPaymentSenderName(e.target.value)}
                         className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
                       />
                     </div>
+
                     <div>
                       <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-200">
-                        {lang === 'ar' ? 'رقم مرجع العملية (اختياري)' : 'Transaction Reference (optional)'}
+                        {lang === 'ar' ? 'آخر 4 أرقام من البطاقة (اختياري)' : 'Card Last 4 Digits (optional)'}
                       </label>
                       <input
                         type="text"
+                        inputMode="numeric"
+                        maxLength={4}
+                        placeholder="4821"
+                        value={cardLast4}
+                        onChange={(e) => setCardLast4(e.target.value.replace(/\D/g, '').slice(0, 4))}
+                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm font-mono-num"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-200">
+                      {lang === 'ar' ? 'رقم مرجع العملية / الموافقة (اختياري)' : 'Approval / Reference Code (optional)'}
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="AUTH-58291"
+                      value={txReference}
+                      onChange={(e) => setTxReference(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm font-mono-num"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-sky-200 dark:border-sky-800 bg-sky-50/50 dark:bg-sky-950/25 p-4 space-y-3.5">
+                  {(selectedMethodConfig.instructions_en || selectedMethodConfig.instructions_ar) && (
+                    <p className="text-xs text-slate-600 dark:text-slate-300 font-medium">
+                      {lang === 'ar' ? selectedMethodConfig.instructions_ar : selectedMethodConfig.instructions_en}
+                    </p>
+                  )}
+
+                  {displayAccountValue && (
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <div className="text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-200">
+                        {lang === 'ar'
+                          ? selectedMethodConfig.account_label_ar || 'حساب الدفع:'
+                          : selectedMethodConfig.account_label_en || 'Payment Account:'}{' '}
+                        <span className="font-mono-num font-extrabold text-[#1565a8] dark:text-sky-300">
+                          {displayAccountValue}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => copyValue(activeCode, displayAccountValue)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold cursor-pointer"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>
+                          {copiedKey === activeCode
+                            ? lang === 'ar'
+                              ? 'تم النسخ'
+                              : 'Copied'
+                            : lang === 'ar'
+                              ? 'نسخ'
+                              : 'Copy'}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {(activeCode === 'instapay' || selectedMethodConfig.requires_sender_name) && (
+                      <div>
+                        <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-200">
+                          {activeCode === 'instapay'
+                            ? lang === 'ar'
+                              ? 'اسم الحساب المحوّل منه *'
+                              : 'Sender InstaPay Account Name *'
+                            : lang === 'ar'
+                              ? 'اسم المحوّل *'
+                              : 'Sender Name *'}
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          placeholder={
+                            activeCode === 'instapay'
+                              ? lang === 'ar'
+                                ? 'مثال: يوسف توفيق أو user@instapay'
+                                : 'e.g. Yousef Tawfik or user@instapay'
+                              : ''
+                          }
+                          value={paymentSenderName}
+                          onChange={(e) => setPaymentSenderName(e.target.value)}
+                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm"
+                        />
+                      </div>
+                    )}
+
+                    {selectedMethodConfig.requires_sender_phone && (
+                      <div>
+                        <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-200">
+                          {lang === 'ar' ? 'رقم التحويل *' : 'Sender Phone Number *'}
+                        </label>
+                        <input
+                          type="tel"
+                          required
+                          placeholder="01012345678"
+                          value={paymentSenderPhone}
+                          onChange={(e) => setPaymentSenderPhone(e.target.value)}
+                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm font-mono-num"
+                        />
+                      </div>
+                    )}
+
+                    <div>
+                      <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-200">
+                        {selectedMethodConfig.requires_tx_ref
+                          ? lang === 'ar'
+                            ? 'رقم مرجع العملية *'
+                            : 'Transaction Reference *'
+                          : lang === 'ar'
+                            ? 'رقم مرجع العملية (اختياري)'
+                            : 'Transaction Reference (optional)'}
+                      </label>
+                      <input
+                        type="text"
+                        required={selectedMethodConfig.requires_tx_ref}
                         placeholder="IPN-948271"
                         value={txReference}
                         onChange={(e) => setTxReference(e.target.value)}
@@ -465,206 +681,73 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                     </div>
                   </div>
 
-                  {/* Transfer Screenshot Upload Field */}
-                  <div className="pt-2 border-t border-purple-200/70 dark:border-purple-800/70 space-y-2">
-                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
-                      {lang === 'ar' ? 'إرفاق سكرين التحويل' : 'Transfer Screenshot'}
-                    </label>
-
-                    {paymentScreenshotUrl ? (
-                      <div className="flex items-center gap-3 p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-purple-300 dark:border-purple-700">
-                        <img
-                          src={paymentScreenshotUrl}
-                          alt="Transfer Proof"
-                          className="w-14 h-14 object-cover rounded-lg border border-slate-200 dark:border-slate-800"
-                        />
-                        <div className="flex-1 min-w-0">
-                          <div className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>{lang === 'ar' ? 'تم إرفاق سكرين التحويل بنجاح' : 'Screenshot attached'}</span>
-                          </div>
-                          <a
-                            href={paymentScreenshotUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-[11px] text-purple-600 dark:text-purple-400 hover:underline truncate block"
-                          >
-                            {lang === 'ar' ? 'معاينة الصورة بالحجم الكامل' : 'View full screenshot'}
-                          </a>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setPaymentScreenshotUrl('')}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
-                          title={lang === 'ar' ? 'حذف الصورة' : 'Remove image'}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    ) : (
-                      <div>
-                        <label className="flex flex-col items-center justify-center p-3.5 border-2 border-dashed border-purple-300 dark:border-purple-800 rounded-xl bg-white dark:bg-slate-900 hover:bg-purple-50/50 dark:hover:bg-purple-950/40 transition-colors cursor-pointer">
-                          <Upload className="w-5 h-5 text-purple-600 mb-1" />
-                          <span className="text-xs font-bold text-purple-700 dark:text-purple-300">
-                            {uploadingScreenshot
-                              ? (lang === 'ar' ? 'جاري رفع السكرين...' : 'Uploading...')
-                              : (lang === 'ar' ? 'اضغط لاختيار صورة سكرين شوت التحويل من جهازك' : 'Click to select transfer screenshot')}
-                          </span>
-                          <span className="text-[10px] text-slate-400 mt-0.5">PNG, JPG, WEBP (Max 10MB)</span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            disabled={uploadingScreenshot}
-                            onChange={handleScreenshotUpload}
-                            className="hidden"
-                          />
-                        </label>
-                        {screenshotError && (
-                          <p className="text-xs font-bold text-rose-600 mt-1">{screenshotError}</p>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* Mobile Wallet Selector & Transfer Box */}
-              {paymentMethod === 'mobile_wallet' && (
-                <div className="rounded-2xl border border-rose-200 dark:border-rose-900 bg-rose-50/50 dark:bg-rose-950/25 p-4 space-y-3.5">
-                  <div className="grid grid-cols-3 gap-2">
-                    {[
-                      { id: 'vodafone_cash' as WalletProvider, ar: 'فودافون كاش', en: 'Vodafone Cash' },
-                      { id: 'etisalat_cash' as WalletProvider, ar: 'اتصالات كاش', en: 'Etisalat Cash' },
-                      { id: 'orange_cash' as WalletProvider, ar: 'أورنج كاش', en: 'Orange Cash' },
-                    ].map((w) => (
-                      <button
-                        key={w.id}
-                        type="button"
-                        onClick={() => setWalletProvider(w.id)}
-                        className={`py-2 px-2.5 rounded-xl border text-xs font-bold transition-colors cursor-pointer ${
-                          walletProvider === w.id
-                            ? 'border-rose-600 bg-rose-600 text-white'
-                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200'
-                        }`}
-                      >
-                        {lang === 'ar' ? w.ar : w.en}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div className="text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-200">
-                      {lang === 'ar' ? 'رقم المحفظة للتحويل:' : 'Transfer to Wallet Number:'}{' '}
-                      <span className="font-mono-num font-extrabold text-rose-700 dark:text-rose-400">
-                        {activeWalletNumber}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => copyValue('wallet', activeWalletNumber)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold cursor-pointer"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                      <span>{copiedKey === 'wallet' ? (lang === 'ar' ? 'تم النسخ' : 'Copied') : (lang === 'ar' ? 'نسخ' : 'Copy')}</span>
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-200">
-                        {lang === 'ar' ? 'رقم التحويل (رقم المحفظة المُرسِل) *' : 'Sender Wallet Number *'}
+                  {(activeCode === 'instapay' || selectedMethodConfig.requires_screenshot) && (
+                    <div className="pt-2 border-t border-sky-200/70 dark:border-sky-800/70 space-y-2">
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                        {lang === 'ar' ? 'إرفاق سكرين التحويل' : 'Transfer Screenshot'}
                       </label>
-                      <input
-                        type="tel"
-                        required
-                        placeholder="01012345678"
-                        value={paymentSenderPhone}
-                        onChange={(e) => setPaymentSenderPhone(e.target.value)}
-                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm font-mono-num"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-bold mb-1 text-slate-700 dark:text-slate-200">
-                        {lang === 'ar' ? 'رقم مرجع التحويل (اختياري)' : 'Transaction Reference (optional)'}
-                      </label>
-                      <input
-                        type="text"
-                        placeholder="TX-839201"
-                        value={txReference}
-                        onChange={(e) => setTxReference(e.target.value)}
-                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm font-mono-num"
-                      />
-                    </div>
-                  </div>
 
-                  {/* Transfer Screenshot Upload Field */}
-                  <div className="pt-2 border-t border-rose-200/70 dark:border-rose-900/70 space-y-2">
-                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
-                      {lang === 'ar' ? 'إرفاق سكرين التحويل' : 'Transfer Screenshot'}
-                    </label>
-
-                    {paymentScreenshotUrl ? (
-                      <div className="flex items-center gap-3 p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-rose-300 dark:border-rose-700">
-                        <img
-                          src={paymentScreenshotUrl}
-                          alt="Transfer Proof"
-                          className="w-14 h-14 object-cover rounded-lg border border-slate-200 dark:border-slate-800"
-                        />
-                        <div className="flex-1 min-w-0">
-                          <div className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>{lang === 'ar' ? 'تم إرفاق سكرين التحويل بنجاح' : 'Screenshot attached'}</span>
-                          </div>
-                          <a
-                            href={paymentScreenshotUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-[11px] text-rose-600 dark:text-rose-400 hover:underline truncate block"
-                          >
-                            {lang === 'ar' ? 'معاينة الصورة بالحجم الكامل' : 'View full screenshot'}
-                          </a>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setPaymentScreenshotUrl('')}
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
-                          title={lang === 'ar' ? 'حذف الصورة' : 'Remove image'}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    ) : (
-                      <div>
-                        <label className="flex flex-col items-center justify-center p-3.5 border-2 border-dashed border-rose-300 dark:border-rose-800 rounded-xl bg-white dark:bg-slate-900 hover:bg-rose-50/50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer">
-                          <Upload className="w-5 h-5 text-rose-600 mb-1" />
-                          <span className="text-xs font-bold text-rose-700 dark:text-rose-300">
-                            {uploadingScreenshot
-                              ? (lang === 'ar' ? 'جاري رفع السكرين...' : 'Uploading...')
-                              : (lang === 'ar' ? 'اضغط لاختيار صورة سكرين شوت التحويل من جهازك' : 'Click to select transfer screenshot')}
-                          </span>
-                          <span className="text-[10px] text-slate-400 mt-0.5">PNG, JPG, WEBP (Max 10MB)</span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            disabled={uploadingScreenshot}
-                            onChange={handleScreenshotUpload}
-                            className="hidden"
+                      {paymentScreenshotUrl ? (
+                        <div className="flex items-center gap-3 p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-sky-300 dark:border-sky-700">
+                          <img
+                            src={paymentScreenshotUrl}
+                            alt="Transfer Proof"
+                            className="w-14 h-14 object-cover rounded-lg border border-slate-200 dark:border-slate-800"
                           />
-                        </label>
-                        {screenshotError && (
-                          <p className="text-xs font-bold text-rose-600 mt-1">{screenshotError}</p>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {paymentMethod === 'cod' && (
-                <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800 bg-emerald-50/50 dark:bg-emerald-950/25 p-3.5 text-xs sm:text-sm text-emerald-800 dark:text-emerald-300 font-medium">
-                  {lang === 'ar'
-                    ? 'يمكنك فحص الجهاز والتأكد من مطابقته للمواصفات قبل الدفع نقداً للمندوب.'
-                    : 'Inspect your order on delivery before paying cash to the courier.'}
+                          <div className="flex-1 min-w-0">
+                            <div className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              <span>
+                                {lang === 'ar' ? 'تم إرفاق سكرين التحويل بنجاح' : 'Screenshot attached'}
+                              </span>
+                            </div>
+                            <a
+                              href={paymentScreenshotUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-[11px] text-[#1d8cd8] hover:underline truncate block"
+                            >
+                              {lang === 'ar' ? 'معاينة الصورة بالحجم الكامل' : 'View full screenshot'}
+                            </a>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setPaymentScreenshotUrl('')}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                            title={lang === 'ar' ? 'حذف الصورة' : 'Remove image'}
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      ) : (
+                        <div>
+                          <label className="flex flex-col items-center justify-center p-3.5 border-2 border-dashed border-sky-300 dark:border-sky-800 rounded-xl bg-white dark:bg-slate-900 hover:bg-sky-50/50 dark:hover:bg-sky-950/40 transition-colors cursor-pointer">
+                            <Upload className="w-5 h-5 text-[#1d8cd8] mb-1" />
+                            <span className="text-xs font-bold text-[#1565a8] dark:text-sky-300">
+                              {uploadingScreenshot
+                                ? lang === 'ar'
+                                  ? 'جاري رفع السكرين...'
+                                  : 'Uploading...'
+                                : lang === 'ar'
+                                  ? 'اضغط لاختيار صورة سكرين شوت التحويل من جهازك'
+                                  : 'Click to select transfer screenshot'}
+                            </span>
+                            <span className="text-[10px] text-slate-400 mt-0.5">PNG, JPG, WEBP (Max 10MB)</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              disabled={uploadingScreenshot}
+                              onChange={handleScreenshotUpload}
+                              className="hidden"
+                            />
+                          </label>
+                          {screenshotError && (
+                            <p className="text-xs font-bold text-rose-600 mt-1">{screenshotError}</p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -696,7 +779,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               </div>
               <div className="flex justify-between text-base font-extrabold pt-2 border-t border-slate-200 dark:border-slate-700">
                 <span>{t.total}</span>
-                <span className="text-purple-700 dark:text-purple-400 font-mono-num">
+                <span className="text-[#1565a8] dark:text-sky-400 font-mono-num">
                   {formatEgpPrice(totals.totalEgp)}
                 </span>
               </div>
@@ -705,7 +788,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
             <button
               type="submit"
               disabled={submitting}
-              className="w-full py-3.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-extrabold text-sm shadow-sm transition-colors disabled:opacity-60 cursor-pointer"
+              className="w-full py-3.5 rounded-xl bg-[#0f3860] hover:bg-[#1d8cd8] text-white font-extrabold text-sm shadow-sm transition-colors disabled:opacity-60 cursor-pointer"
             >
               {submitting
                 ? lang === 'ar'

@@ -1,10 +1,41 @@
-let inMemoryAuthToken: string | null = null;
+import type { PaymentMethodRecord } from '../shared/catalogLogic';
+
+export type { PaymentMethodRecord };
+
+const AUTH_STORAGE_KEY = 'pczone_auth_token';
+
+function readStoredToken(): string | null {
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      return window.sessionStorage.getItem(AUTH_STORAGE_KEY);
+    }
+  } catch {
+    // ignore storage access issues
+  }
+  return null;
+}
+
+let inMemoryAuthToken: string | null = readStoredToken();
 
 export function setAuthToken(token: string | null): void {
   inMemoryAuthToken = token;
+  try {
+    if (typeof window !== 'undefined' && window.sessionStorage) {
+      if (token) {
+        window.sessionStorage.setItem(AUTH_STORAGE_KEY, token);
+      } else {
+        window.sessionStorage.removeItem(AUTH_STORAGE_KEY);
+      }
+    }
+  } catch {
+    // ignore storage access issues
+  }
 }
 
 export function getAuthToken(): string | null {
+  if (!inMemoryAuthToken) {
+    inMemoryAuthToken = readStoredToken();
+  }
   return inMemoryAuthToken;
 }
 
@@ -20,9 +51,6 @@ export interface ApiUser {
 
 export interface PaymentConfig {
   instapayHandle: string;
-  vodafoneCashNumber: string;
-  etisalatCashNumber: string;
-  orangeCashNumber: string;
 }
 
 export interface OrderRecord {
@@ -89,32 +117,53 @@ export async function apiFetch<T = any>(
   options: RequestInit = {}
 ): Promise<T> {
   const headers = new Headers(options.headers || {});
-  if (!headers.has('Content-Type') && options.body) {
+  if (!headers.has('Content-Type') && options.body && !(options.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
   }
   headers.set('X-Requested-With', 'XMLHttpRequest');
-  if (inMemoryAuthToken && !headers.has('Authorization')) {
-    headers.set('Authorization', `Bearer ${inMemoryAuthToken}`);
+  const token = getAuthToken();
+  if (token && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const response = await fetch(path, {
-    ...options,
-    headers,
-    credentials: 'include',
-  });
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      ...options,
+      headers,
+      credentials: 'include',
+    });
+  } catch (networkErr: any) {
+    const err = new Error(
+      networkErr?.message || 'Unable to reach store server. Please check your connection.'
+    ) as Error & { status?: number };
+    err.status = 0;
+    throw err;
+  }
 
   let data: any = {};
   const text = await response.text();
   if (text) {
-    try {
-      data = JSON.parse(text);
-    } catch {
-      data = { error: text };
+    const trimmed = text.trim();
+    if (trimmed.startsWith('<')) {
+      data = {
+        error: 'Server returned HTML instead of JSON. Please verify backend API routing.',
+      };
+    } else {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = { error: trimmed.slice(0, 200) };
+      }
     }
   }
 
   if (!response.ok) {
-    const err = new Error(data?.error || `Request failed (${response.status})`) as Error & {
+    if (response.status === 401 && path !== '/api/auth/login') {
+      // Clear stale token cleanly when server rejects auth
+      setAuthToken(null);
+    }
+    const err = new Error(data?.error || `HTTP ${response.status}`) as Error & {
       status?: number;
       errorAr?: string;
     };

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { AdminDashboard } from './components/AdminDashboard.tsx';
 import { AuthModal } from './components/AuthModal.tsx';
 import { CartDrawer } from './components/CartDrawer.tsx';
 import { CheckoutModal } from './components/CheckoutModal.tsx';
@@ -8,12 +7,18 @@ import { Header } from './components/Header.tsx';
 import { HeroSection } from './components/HeroSection.tsx';
 import { LiveChatWidget } from './components/LiveChatWidget.tsx';
 import { OfflineIndicator } from './components/PWAInstallButton.tsx';
-import { ProductDetailModal } from './components/ProductDetailModal.tsx';
 import { PCBuilderModal } from './components/PCBuilderModal.tsx';
+import { ProductDetailPage } from './components/ProductDetailPage.tsx';
 import { ProductSection } from './components/ProductSection.tsx';
 import { TrustAndFooter } from './components/TrustAndFooter.tsx';
 import type { Lang } from './i18n/translations.ts';
-import { apiFetch, setAuthToken, type ApiUser, type PaymentConfig } from './lib/api.ts';
+import {
+  apiFetch,
+  setAuthToken,
+  type ApiUser,
+  type PaymentConfig,
+  type PaymentMethodRecord,
+} from './lib/api.ts';
 import {
   filterAndSortProducts,
   type CartItem,
@@ -23,14 +28,19 @@ import {
 } from './shared/catalogLogic.ts';
 
 const DEFAULT_PAYMENT_CONFIG: PaymentConfig = {
-  instapayHandle: 'betarstore@instapay',
-  vodafoneCashNumber: '01009988776',
-  etisalatCashNumber: '01119988776',
-  orangeCashNumber: '01229988776',
+  instapayHandle: 'pczonestore@instapay',
 };
 
-function isAdminRoute(): boolean {
-  return window.location.pathname.replace(/\/+$/, '') === '/admin';
+function parseRoute(pathname: string): {
+  view: 'store' | 'product';
+  productId: number | null;
+} {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  const prodMatch = clean.match(/^\/products?\/(\d+)$/);
+  if (prodMatch) {
+    return { view: 'product', productId: Number(prodMatch[1]) };
+  }
+  return { view: 'store', productId: null };
 }
 
 export default function App() {
@@ -51,13 +61,15 @@ export default function App() {
     }
   });
 
-  const [activeView, setActiveView] = useState<'store' | 'admin'>(() =>
-    isAdminRoute() ? 'admin' : 'store'
-  );
+  const [route, setRoute] = useState(() => parseRoute(window.location.pathname));
 
   const [products, setProducts] = useState<Product[]>([]);
   const [productsLoading, setProductsLoading] = useState(true);
+  const [routeProduct, setRouteProduct] = useState<Product | null>(null);
+  const [routeProductLoading, setRouteProductLoading] = useState(false);
+
   const [paymentConfig, setPaymentConfig] = useState<PaymentConfig>(DEFAULT_PAYMENT_CONFIG);
+  const [paymentMethods, setPaymentMethods] = useState<PaymentMethodRecord[]>([]);
 
   const [selectedCategory, setSelectedCategory] = useState<ProductCategory | 'all'>('all');
   const [drawerFilter, setDrawerFilter] = useState<DrawerFilterSelection | null>(null);
@@ -91,26 +103,63 @@ export default function App() {
   const [cartOpen, setCartOpen] = useState(false);
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
-  const [detailProduct, setDetailProduct] = useState<Product | null>(null);
   const [listModalMode, setListModalMode] = useState<'wishlist' | 'compare' | null>(null);
   const [chatOpenSignal, setChatOpenSignal] = useState(0);
   const [pcBuilderOpen, setPcBuilderOpen] = useState(false);
 
   useEffect(() => {
     const onPopState = () => {
-      setActiveView(isAdminRoute() ? 'admin' : 'store');
+      setRoute(parseRoute(window.location.pathname));
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
   const navigateToStore = useCallback(() => {
-    if (isAdminRoute()) {
+    if (window.location.pathname !== '/') {
       window.history.pushState({}, '', '/');
     }
-    setActiveView('store');
+    setRoute({ view: 'store', productId: null });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
+
+  const navigateToProduct = useCallback((product: Product) => {
+    const targetPath = `/product/${product.id}`;
+    if (window.location.pathname !== targetPath) {
+      window.history.pushState({}, '', targetPath);
+    }
+    setRouteProduct(product);
+    setRoute({ view: 'product', productId: product.id });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  useEffect(() => {
+    if (route.view !== 'product' || !route.productId) {
+      setRouteProduct(null);
+      return;
+    }
+    const found = products.find((p) => p.id === route.productId);
+    if (found) {
+      setRouteProduct(found);
+      setRouteProductLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setRouteProductLoading(true);
+    apiFetch<{ product: Product }>(`/api/products/${route.productId}`)
+      .then((res) => {
+        if (!cancelled) setRouteProduct(res.product || null);
+      })
+      .catch(() => {
+        if (!cancelled) setRouteProduct(null);
+      })
+      .finally(() => {
+        if (!cancelled) setRouteProductLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [route.view, route.productId, products]);
 
   useEffect(() => {
     document.documentElement.lang = lang;
@@ -160,15 +209,25 @@ export default function App() {
     }
   }, []);
 
+  const fetchPaymentMethods = useCallback(async () => {
+    try {
+      const res = await apiFetch<{ paymentMethods: PaymentMethodRecord[] }>('/api/payment-methods');
+      setPaymentMethods(res.paymentMethods || []);
+    } catch {
+      // fallback remains in CheckoutModal
+    }
+  }, []);
+
   useEffect(() => {
     fetchProducts();
+    fetchPaymentMethods();
     apiFetch<PaymentConfig>('/api/payment-config')
       .then((cfg) => setPaymentConfig(cfg))
       .catch(() => {});
     apiFetch<{ user: ApiUser }>('/api/auth/me')
       .then((res) => setUser(res.user))
       .catch(() => setUser(null));
-  }, [fetchProducts]);
+  }, [fetchProducts, fetchPaymentMethods]);
 
   const categoryCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -194,9 +253,11 @@ export default function App() {
   const handleAddToCart = (
     product: Product,
     customization = '',
-    extraPriceEgp = 0
+    extraPriceEgp = 0,
+    quantity = 1
   ) => {
     if (!product.in_stock) return;
+    const safeQty = Math.max(1, Math.min(20, quantity));
     setCart((prev) => {
       const existingIdx = prev.findIndex(
         (item) => item.product.id === product.id && (item.customization || '') === customization
@@ -205,11 +266,11 @@ export default function App() {
         const next = [...prev];
         next[existingIdx] = {
           ...next[existingIdx],
-          quantity: next[existingIdx].quantity + 1,
+          quantity: next[existingIdx].quantity + safeQty,
         };
         return next;
       }
-      return [...prev, { product, quantity: 1, customization, extraPriceEgp }];
+      return [...prev, { product, quantity: safeQty, customization, extraPriceEgp }];
     });
   };
 
@@ -275,7 +336,7 @@ export default function App() {
   );
 
   const showHero =
-    activeView === 'store' &&
+    route.view === 'store' &&
     selectedCategory === 'all' &&
     drawerFilter === null &&
     searchQuery.trim() === '' &&
@@ -284,7 +345,7 @@ export default function App() {
     sortBy === 'featured';
 
   return (
-    <div className="min-h-screen overflow-x-hidden bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
+    <div className="min-h-screen overflow-x-hidden bg-[#F4F7FA] dark:bg-[#09111e] text-slate-900 dark:text-slate-100 transition-colors">
       <Header
         lang={lang}
         onToggleLang={() => setLang((prev) => (prev === 'ar' ? 'en' : 'ar'))}
@@ -311,36 +372,61 @@ export default function App() {
         onOpenCompare={() => setListModalMode('compare')}
         user={user}
         onOpenAuth={() => setAuthOpen(true)}
-        activeView={activeView}
-        onNavigateView={(view) => {
-          if (view === 'store') {
-            navigateToStore();
-          }
-        }}
+        activeView={route.view}
+        onNavigateView={navigateToStore}
         categoryCounts={categoryCounts}
         onOpenPCBuilder={() => setPcBuilderOpen(true)}
+        inStockOnly={inStockOnly}
+        onToggleInStockOnly={() => {
+          setInStockOnly((v) => !v);
+          navigateToStore();
+        }}
       />
 
       <main>
-        {activeView === 'admin' ? (
-          <AdminDashboard
-            lang={lang}
-            user={user}
-            products={products}
-            onRefreshProducts={fetchProducts}
-            onAuthSuccess={(u, token) => {
-              if (token) setAuthToken(token);
-              setUser(u);
-            }}
-            onLogout={handleLogout}
-            onBackToStore={navigateToStore}
-          />
+        {route.view === 'product' ? (
+          <>
+            <ProductDetailPage
+              product={routeProduct}
+              allProducts={products}
+              loading={routeProductLoading || productsLoading}
+              lang={lang}
+              wishlistIds={wishlistIds}
+              compareIds={compareIds}
+              onBackToStore={navigateToStore}
+              onSelectCategory={(cat) => {
+                setDrawerFilter(null);
+                setSelectedCategory(cat);
+                navigateToStore();
+              }}
+              onOpenDetail={navigateToProduct}
+              onToggleWishlist={toggleWishlist}
+              onToggleCompare={toggleCompare}
+              onOpenCompare={() => setListModalMode('compare')}
+              onAddToCart={handleAddToCart}
+            />
+
+            <TrustAndFooter
+              lang={lang}
+              onSelectCategory={(cat) => {
+                setDrawerFilter(null);
+                setSelectedCategory(cat);
+                navigateToStore();
+              }}
+              onOpenAuth={() => setAuthOpen(true)}
+              onOpenCart={() => setCartOpen(true)}
+              onOpenWishlist={() => setListModalMode('wishlist')}
+              onOpenPCBuilder={() => setPcBuilderOpen(true)}
+            />
+          </>
         ) : (
           <>
             {showHero && (
               <HeroSection
                 lang={lang}
+                products={products}
                 onSelectCategory={(cat) => setSelectedCategory(cat)}
+                onOpenPCBuilder={() => setPcBuilderOpen(true)}
               />
             )}
 
@@ -368,8 +454,9 @@ export default function App() {
               onToggleWishlist={toggleWishlist}
               onToggleCompare={toggleCompare}
               onAddToCart={(p) => handleAddToCart(p)}
-              onOpenDetail={(p) => setDetailProduct(p)}
+              onOpenDetail={navigateToProduct}
               onOpenCompare={() => setListModalMode('compare')}
+              onOpenPCBuilder={() => setPcBuilderOpen(true)}
             />
 
             <TrustAndFooter
@@ -382,6 +469,7 @@ export default function App() {
               onOpenAuth={() => setAuthOpen(true)}
               onOpenCart={() => setCartOpen(true)}
               onOpenWishlist={() => setListModalMode('wishlist')}
+              onOpenPCBuilder={() => setPcBuilderOpen(true)}
             />
           </>
         )}
@@ -409,6 +497,7 @@ export default function App() {
         couponCode={couponCode}
         user={user}
         paymentConfig={paymentConfig}
+        paymentMethods={paymentMethods}
         onClose={() => setCheckoutOpen(false)}
         onOrderSuccess={() => {
           setCart([]);
@@ -432,22 +521,6 @@ export default function App() {
         }}
       />
 
-      <ProductDetailModal
-        product={detailProduct}
-        lang={lang}
-        inWishlist={detailProduct ? wishlistIds.includes(detailProduct.id) : false}
-        inCompare={detailProduct ? compareIds.includes(detailProduct.id) : false}
-        compareCount={compareIds.length}
-        onClose={() => setDetailProduct(null)}
-        onToggleWishlist={toggleWishlist}
-        onToggleCompare={toggleCompare}
-        onOpenCompare={() => {
-          setDetailProduct(null);
-          setListModalMode('compare');
-        }}
-        onAddToCart={handleAddToCart}
-      />
-
       <CompareWishlistModal
         mode={listModalMode}
         lang={lang}
@@ -466,9 +539,7 @@ export default function App() {
         onOpenCart={() => setCartOpen(true)}
       />
 
-      {activeView === 'store' && (
-        <LiveChatWidget lang={lang} user={user} openSignal={chatOpenSignal} />
-      )}
+      <LiveChatWidget lang={lang} user={user} openSignal={chatOpenSignal} />
       <OfflineIndicator lang={lang} />
     </div>
   );

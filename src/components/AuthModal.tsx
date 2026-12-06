@@ -163,7 +163,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-5 sm:p-7">
         <div className="flex items-center justify-between mb-5">
           <div className="flex items-center gap-2">
-            <User className="w-5 h-5 text-purple-700 dark:text-purple-400" />
+            <User className="w-5 h-5 text-sky-700 dark:text-sky-400" />
             <h2 className="text-xl font-extrabold text-slate-900 dark:text-white">
               {user ? t.myAccount : t.login}
             </h2>
@@ -180,7 +180,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
         {user ? (
           <div className="space-y-4">
-            <div className="rounded-2xl bg-purple-50 dark:bg-purple-950/40 border border-purple-200 dark:border-purple-800 p-4 space-y-3">
+            <div className="rounded-2xl bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 p-4 space-y-3">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="font-extrabold text-slate-900 dark:text-white truncate">{user.name}</div>
@@ -198,7 +198,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     type="button"
                     onClick={() => setEditingProfile((v) => !v)}
                     aria-label={lang === 'ar' ? 'تعديل البيانات' : 'Edit profile'}
-                    className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-purple-500 cursor-pointer"
+                    className="inline-flex items-center gap-1 px-2.5 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:border-sky-500 cursor-pointer"
                   >
                     <Edit3 className="w-3.5 h-3.5" />
                     <span>{lang === 'ar' ? 'تعديل' : 'Edit'}</span>
@@ -226,7 +226,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               )}
 
               {editingProfile && (
-                <form onSubmit={handleSaveProfile} className="space-y-2.5 pt-2 border-t border-purple-200/70 dark:border-purple-800/70">
+                <form onSubmit={handleSaveProfile} className="space-y-2.5 pt-2 border-t border-sky-200/70 dark:border-sky-800/70">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <div>
                       <label className="block text-[11px] font-bold mb-1">
@@ -275,7 +275,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     <button
                       type="submit"
                       disabled={profileSaving}
-                      className="px-4 py-1.5 rounded-lg bg-purple-700 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                      className="px-4 py-1.5 rounded-lg bg-sky-700 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
                     >
                       {profileSaving
                         ? lang === 'ar'
@@ -294,10 +294,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <button
                 type="button"
                 onClick={onOpenChat}
-                className="w-full flex items-center justify-between px-4 py-3 rounded-2xl border border-purple-200 dark:border-purple-800 bg-white dark:bg-slate-900 hover:bg-purple-50 dark:hover:bg-purple-950/30 transition-colors cursor-pointer"
+                className="w-full flex items-center justify-between px-4 py-3 rounded-2xl border border-sky-200 dark:border-sky-800 bg-white dark:bg-slate-900 hover:bg-sky-50 dark:hover:bg-sky-950/30 transition-colors cursor-pointer"
               >
                 <div className="flex items-center gap-2.5 text-start">
-                  <MessageSquare className="w-4 h-4 text-purple-700 dark:text-purple-400 shrink-0" />
+                  <MessageSquare className="w-4 h-4 text-sky-700 dark:text-sky-400 shrink-0" />
                   <div>
                     <div className="text-xs font-extrabold text-slate-900 dark:text-white">
                       {lang === 'ar' ? 'محادثتي مع الدعم الفني' : 'My Support Live Chat'}
@@ -309,7 +309,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     </div>
                   </div>
                 </div>
-                <span className="text-xs font-bold text-purple-700 dark:text-purple-400">
+                <span className="text-xs font-bold text-sky-700 dark:text-sky-400">
                   {lang === 'ar' ? 'فتح' : 'Open'}
                 </span>
               </button>
@@ -317,7 +317,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
             <div className="space-y-3">
               <h3 className="text-sm font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                <Package className="w-4 h-4 text-purple-600" />
+                <Package className="w-4 h-4 text-sky-600" />
                 <span>
                   {lang === 'ar' ? 'طلباتي السابقة' : 'My Order History'} ({myOrders.length})
                 </span>
@@ -339,7 +339,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       className="rounded-2xl border border-slate-200 dark:border-slate-800 p-3.5 text-xs space-y-2"
                     >
                       <div className="flex items-center justify-between">
-                        <span className="font-mono-num font-extrabold text-purple-700 dark:text-purple-400">
+                        <span className="font-mono-num font-extrabold text-sky-700 dark:text-sky-400">
                           {order.order_code}
                         </span>
                         <span className="px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 font-bold uppercase">
@@ -349,11 +349,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       <div className="flex justify-between text-slate-600 dark:text-slate-400">
                         <span>
                           {order.city} ·{' '}
-                          {order.payment_method === 'mobile_wallet'
-                            ? order.wallet_provider.replace('_', ' ')
+                          {order.payment_method === 'visa_mastercard'
+                            ? 'Visa / Mastercard'
                             : order.payment_method}
                           {order.payment_sender_name && ` (${order.payment_sender_name})`}
-                          {(order.payment_sender_phone || order.sender_phone) && ` (${order.payment_sender_phone || order.sender_phone})`}
+                          {(order.payment_sender_phone || order.sender_phone) &&
+                            ` (${order.payment_sender_phone || order.sender_phone})`}
                         </span>
                         <span className="font-mono-num font-extrabold text-slate-900 dark:text-white">
                           {formatEgpPrice(order.total_egp)}
@@ -366,7 +367,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                             href={order.payment_screenshot_url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="text-purple-600 hover:underline font-bold"
+                            className="text-sky-600 hover:underline font-bold"
                           >
                             {lang === 'ar' ? 'عرض السكرين' : 'View'}
                           </a>
@@ -400,7 +401,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 }}
                 className={`py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                   tab === 'login'
-                    ? 'bg-white dark:bg-slate-900 text-purple-700 dark:text-purple-400 shadow-xs'
+                    ? 'bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-400 shadow-xs'
                     : 'text-slate-600 dark:text-slate-300'
                 }`}
               >
@@ -414,7 +415,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 }}
                 className={`py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                   tab === 'register'
-                    ? 'bg-white dark:bg-slate-900 text-purple-700 dark:text-purple-400 shadow-xs'
+                    ? 'bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-400 shadow-xs'
                     : 'text-slate-600 dark:text-slate-300'
                 }`}
               >
@@ -428,7 +429,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 }}
                 className={`py-2 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
                   tab === 'track'
-                    ? 'bg-white dark:bg-slate-900 text-purple-700 dark:text-purple-400 shadow-xs'
+                    ? 'bg-white dark:bg-slate-900 text-sky-700 dark:text-sky-400 shadow-xs'
                     : 'text-slate-600 dark:text-slate-300'
                 }`}
               >
@@ -474,7 +475,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full py-3 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-sm cursor-pointer disabled:opacity-60"
+                  className="w-full py-3 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-bold text-sm cursor-pointer disabled:opacity-60"
                 >
                   {loading
                     ? lang === 'ar'
@@ -555,7 +556,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <button
                   type="submit"
                   disabled={loading}
-                  className="w-full py-3 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-sm cursor-pointer disabled:opacity-60"
+                  className="w-full py-3 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-bold text-sm cursor-pointer disabled:opacity-60"
                 >
                   {loading
                     ? lang === 'ar'
@@ -578,7 +579,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     <input
                       type="text"
                       required
-                      placeholder="BS-123456-789"
+                      placeholder="PZ-123456-789"
                       value={trackCode}
                       onChange={(e) => setTrackCode(e.target.value)}
                       className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2 text-sm font-mono-num"
@@ -600,7 +601,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   <button
                     type="submit"
                     disabled={loading}
-                    className="w-full py-2.5 rounded-xl bg-purple-700 hover:bg-purple-800 text-white font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"
+                    className="w-full py-2.5 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-bold text-sm flex items-center justify-center gap-2 cursor-pointer"
                   >
                     <Search className="w-4 h-4" />
                     <span>{lang === 'ar' ? 'بحث عن الطلب' : 'Find Order'}</span>
@@ -626,7 +627,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           href={trackedOrder.payment_screenshot_url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="text-purple-700 dark:text-purple-300 underline font-bold"
+                          className="text-sky-700 dark:text-sky-300 underline font-bold"
                         >
                           {lang === 'ar' ? 'عرض السكرين' : 'View Proof'}
                         </a>

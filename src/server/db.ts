@@ -176,6 +176,27 @@ export const SCHEMA_STATEMENTS = [
     contact_value TEXT NOT NULL UNIQUE,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
   )`,
+  `CREATE TABLE IF NOT EXISTS payment_methods (
+    id SERIAL PRIMARY KEY,
+    code TEXT NOT NULL UNIQUE,
+    name_en TEXT NOT NULL,
+    name_ar TEXT NOT NULL,
+    description_en TEXT NOT NULL DEFAULT '',
+    description_ar TEXT NOT NULL DEFAULT '',
+    instructions_en TEXT NOT NULL DEFAULT '',
+    instructions_ar TEXT NOT NULL DEFAULT '',
+    account_label_en TEXT NOT NULL DEFAULT '',
+    account_label_ar TEXT NOT NULL DEFAULT '',
+    account_value TEXT NOT NULL DEFAULT '',
+    icon_type TEXT NOT NULL DEFAULT 'custom',
+    requires_sender_name BOOLEAN NOT NULL DEFAULT false,
+    requires_sender_phone BOOLEAN NOT NULL DEFAULT false,
+    requires_tx_ref BOOLEAN NOT NULL DEFAULT false,
+    requires_screenshot BOOLEAN NOT NULL DEFAULT false,
+    is_active BOOLEAN NOT NULL DEFAULT true,
+    sort_order INTEGER NOT NULL DEFAULT 10,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  )`,
 ];
 
 let schemaInitialized = false;

@@ -2,7 +2,13 @@ node_modules/
 build/
 dist/
 coverage/
+public_html/
 .DS_Store
 *.log
 .env*
 !.env.example
+.playwright-cli/
+public/uploads/products/*
+!public/uploads/products/.gitkeep
+public/uploads/payments/*
+!public/uploads/payments/.gitkeep

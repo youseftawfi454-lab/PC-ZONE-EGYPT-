@@ -36,35 +36,56 @@ test('calculateOrderTotals applies shipping threshold and FIRST coupon', () => {
   assert.equal(freeViaCoupon.shippingEgp, 0);
   assert.equal(freeViaCoupon.totalEgp, 5000);
 
+  const couponPct = calculateOrderTotals([{ unitPriceEgp: 10000, quantity: 1 }], 'Cairo', 'PCZONE5');
+  assert.equal(couponPct.discountEgp, 500);
+
   const aboveThreshold = calculateOrderTotals([{ unitPriceEgp: 30000, quantity: 1 }], 'Alexandria');
   assert.equal(aboveThreshold.shippingEgp, 0);
   assert.equal(aboveThreshold.totalEgp, 30000);
 });
 
-test('validateCheckoutInput enforces mobile wallet provider and transfer ref', () => {
-  const missingWalletRef = validateCheckoutInput({
+test('validateCheckoutInput rejects mobile_wallet and enforces InstaPay & Visa/Mastercard rules', () => {
+  const legacyWalletRejected = validateCheckoutInput({
     customerName: 'Youssef',
     customerPhone: '01012345678',
     city: 'Cairo',
     address: 'Nasr City, Street 10, Bldg 4',
     paymentMethod: 'mobile_wallet',
-    walletProvider: 'vodafone_cash',
-    senderPhone: '',
-    txReference: '',
-  });
-  assert.equal(missingWalletRef.valid, false);
-
-  const validWallet = validateCheckoutInput({
-    customerName: 'Youssef',
-    customerPhone: '01012345678',
-    city: 'Cairo',
-    address: 'Nasr City, Street 10, Bldg 4',
-    paymentMethod: 'mobile_wallet',
-    walletProvider: 'vodafone_cash',
     paymentSenderPhone: '01099887766',
-    paymentScreenshotUrl: '/uploads/payments/test.jpg',
   });
-  assert.equal(validWallet.valid, true);
+  assert.equal(legacyWalletRejected.valid, false);
+
+  const missingCardholder = validateCheckoutInput({
+    customerName: 'Youssef',
+    customerPhone: '01012345678',
+    city: 'Cairo',
+    address: 'Nasr City, Street 10, Bldg 4',
+    paymentMethod: 'visa_mastercard',
+    paymentSenderName: '',
+  });
+  assert.equal(missingCardholder.valid, false);
+
+  const badLast4 = validateCheckoutInput({
+    customerName: 'Youssef',
+    customerPhone: '01012345678',
+    city: 'Cairo',
+    address: 'Nasr City, Street 10, Bldg 4',
+    paymentMethod: 'visa_mastercard',
+    paymentSenderName: 'Youssef Adel',
+    cardLast4: '12',
+  });
+  assert.equal(badLast4.valid, false);
+
+  const validCard = validateCheckoutInput({
+    customerName: 'Youssef',
+    customerPhone: '01012345678',
+    city: 'Cairo',
+    address: 'Nasr City, Street 10, Bldg 4',
+    paymentMethod: 'visa_mastercard',
+    paymentSenderName: 'Youssef Adel',
+    cardLast4: '4242',
+  });
+  assert.equal(validCard.valid, true);
 
   const missingInstapaySender = validateCheckoutInput({
     customerName: 'Youssef',
