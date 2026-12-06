@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "tsx server.ts",
     "start": "NODE_ENV=production tsx server.ts",
-    "build": "vite build",
+    "build": "vite build && node scripts/cpanel-prepare.mjs",
+    "cpanel:build": "vite build && node scripts/cpanel-prepare.mjs",
+    "cpanel:deploy": "vite build && node scripts/cpanel-prepare.mjs --sync-public-html",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"

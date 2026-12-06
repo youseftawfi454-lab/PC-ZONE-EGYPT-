@@ -48,14 +48,14 @@ ALLOWED_ORIGIN=https://yourdomain.com
 INSTAPAY_HANDLE=pczonestore@instapay
 ```
 
-### Step D: Build Frontend & Sync `public_html/`
-Run inside `/home/cpaneluser/pczonestore-app`:
+### Step D: Build Frontend, Verify PWA/Assets & Sync `public_html/`
+Run inside your app folder (e.g. `/home/cpaneluser/pczonestore-app` or `public_html`):
 ```bash
-npm install
-npm run build
+npm install --include=dev && npm run cpanel:deploy && mkdir -p tmp && touch tmp/restart.txt
 ```
-Copy all contents of `dist/` (including hidden `.htaccess`) into `/home/cpaneluser/public_html/`.
-If Apache serves `public_html` directly in front of your Node.js app, proxy `/api` and `/uploads` to the Node.js port or point your domain/app via **cPanel -> Setup Node.js App** (`NODE_ENV=production`, startup file `server.ts`, command `npm start`).
+- `npm run build` / `npm run cpanel:build` builds `dist/`, generates Workbox `sw.js` + `manifest.webmanifest`, copies `src/assets/images/` and `.htaccess`, and verifies all required production artifacts.
+- `npm run cpanel:deploy` also safely syncs `dist/` into `../public_html/` (or `CPANEL_PUBLIC_HTML`) without overwriting `uploads/`, `.well-known/`, or `cgi-bin/`.
+- `touch tmp/restart.txt` triggers Phusion Passenger (cPanel **Setup Node.js App**) to restart the Node.js server cleanly.
 
 ---
 
