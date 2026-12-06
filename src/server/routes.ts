@@ -9,8 +9,8 @@ import { seedDatabase } from './seed.ts';
 import {
   attachAuthUser,
   clearAuthCookie,
-  requireAdmin,
   requireAuth,
+  requirePermission,
   requireStaffOrAdmin,
   setAuthCookie,
   signAuthToken,
@@ -32,6 +32,11 @@ import {
   getTierFromScore,
   type PerformanceTier,
 } from '../shared/benchmarkLogic.ts';
+import {
+  aggregateCustomersCrm,
+  hasPermission,
+  normalizePermissions,
+} from '../shared/permissions.ts';
 
 const VALID_TIERS = new Set<PerformanceTier>(['Entry', 'Mid-Range', 'High-End', 'Flagship']);
 
@@ -121,7 +126,7 @@ export function createApiRouter(): express.Router {
     }
   });
 
-  router.get('/admin/payment-methods', requireStaffOrAdmin, async (_req, res) => {
+  router.get('/admin/payment-methods', requirePermission('manage_payments'), async (_req, res) => {
     try {
       const pool = getPool();
       const result = await pool.query<PaymentMethodRecord>(
@@ -136,7 +141,7 @@ export function createApiRouter(): express.Router {
     }
   });
 
-  router.post('/admin/payment-methods', requireStaffOrAdmin, async (req, res) => {
+  router.post('/admin/payment-methods', requirePermission('manage_payments'), async (req, res) => {
     try {
       const rawCode = sanitizeText(req.body?.code, 40)
         .toLowerCase()
@@ -306,10 +311,10 @@ export function createApiRouter(): express.Router {
     }
   };
 
-  router.patch('/admin/payment-methods/:id', requireStaffOrAdmin, updatePaymentMethodHandler);
-  router.put('/admin/payment-methods/:id', requireStaffOrAdmin, updatePaymentMethodHandler);
+  router.patch('/admin/payment-methods/:id', requirePermission('manage_payments'), updatePaymentMethodHandler);
+  router.put('/admin/payment-methods/:id', requirePermission('manage_payments'), updatePaymentMethodHandler);
 
-  router.delete('/admin/payment-methods/:id', requireStaffOrAdmin, async (req, res) => {
+  router.delete('/admin/payment-methods/:id', requirePermission('manage_payments'), async (req, res) => {
     try {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
@@ -389,7 +394,11 @@ export function createApiRouter(): express.Router {
         [name, phone, email, passwordHash, defaultAddress]
       );
 
-      const user = inserted.rows[0];
+      const userRow = inserted.rows[0];
+      const user = {
+        ...userRow,
+        permissions: normalizePermissions({}, userRow.role),
+      };
 
       if (guestRoomCode) {
         await pool.query(
@@ -405,6 +414,7 @@ export function createApiRouter(): express.Router {
         email: user.email,
         role: user.role,
         name: user.name,
+        permissions: user.permissions,
       });
       setAuthCookie(req, res, token);
 
@@ -436,8 +446,9 @@ export function createApiRouter(): express.Router {
         role: UserRole;
         is_active: boolean;
         default_address: string;
+        permissions: string;
       }>(
-        'SELECT id, name, phone, email, password_hash, role, is_active, default_address FROM users WHERE email = $1',
+        'SELECT id, name, phone, email, password_hash, role, is_active, default_address, permissions FROM users WHERE email = $1',
         [email]
       );
 
@@ -476,11 +487,13 @@ export function createApiRouter(): express.Router {
         }
       }
 
+      const normalizedPerms = normalizePermissions(userRow.permissions, userRow.role);
       const token = signAuthToken({
         userId: userRow.id,
         email: userRow.email,
         role: userRow.role,
         name: userRow.name,
+        permissions: normalizedPerms,
       });
       setAuthCookie(req, res, token);
 
@@ -494,6 +507,7 @@ export function createApiRouter(): express.Router {
           role: userRow.role,
           is_active: userRow.is_active,
           default_address: userRow.default_address,
+          permissions: normalizedPerms,
         },
       });
     } catch (error) {
@@ -522,8 +536,9 @@ export function createApiRouter(): express.Router {
         role: UserRole;
         is_active: boolean;
         default_address: string;
+        permissions: string;
       }>(
-        'SELECT id, name, phone, email, role, is_active, default_address FROM users WHERE id = $1',
+        'SELECT id, name, phone, email, role, is_active, default_address, permissions FROM users WHERE id = $1',
         [req.authUser.userId]
       );
       if (result.rows.length === 0 || result.rows[0].is_active === false) {
@@ -531,7 +546,19 @@ export function createApiRouter(): express.Router {
         res.json({ user: null });
         return;
       }
-      res.json({ user: result.rows[0] });
+      const row = result.rows[0];
+      res.json({
+        user: {
+          id: row.id,
+          name: row.name,
+          phone: row.phone,
+          email: row.email,
+          role: row.role,
+          is_active: row.is_active,
+          default_address: row.default_address,
+          permissions: normalizePermissions(row.permissions, row.role),
+        },
+      });
     } catch (error) {
       console.error('Fetch me failed:', error);
       res.status(500).json({ error: 'Failed to load profile' });
@@ -553,10 +580,16 @@ export function createApiRouter(): express.Router {
       const updated = await pool.query(
         `UPDATE users SET name = $1, phone = $2, default_address = $3
          WHERE id = $4
-         RETURNING id, name, phone, email, role, is_active, default_address`,
+         RETURNING id, name, phone, email, role, is_active, default_address, permissions`,
         [name, phone, defaultAddress, req.authUser!.userId]
       );
-      res.json({ user: updated.rows[0] });
+      const row = updated.rows[0];
+      res.json({
+        user: {
+          ...row,
+          permissions: normalizePermissions(row.permissions, row.role),
+        },
+      });
     } catch (error) {
       console.error('Profile update failed:', error);
       res.status(500).json({ error: 'Failed to update profile' });
@@ -634,45 +667,217 @@ export function createApiRouter(): express.Router {
         adminUser = ins.rows[0];
       }
 
+      const adminPerms = normalizePermissions({}, 'admin');
       const token = signAuthToken({
         userId: adminUser.id,
         email: adminUser.email,
         role: 'admin',
         name: adminUser.name,
+        permissions: adminPerms,
       });
       setAuthCookie(req, res, token);
 
-      res.status(201).json({ token, user: adminUser });
+      res.status(201).json({
+        token,
+        user: { ...adminUser, permissions: adminPerms },
+      });
     } catch (error) {
       console.error('Admin setup failed:', error);
       res.status(500).json({ error: 'Failed to configure admin account' });
     }
   });
 
-  // ==================== STAFF MANAGEMENT (ADMIN ONLY) ====================
+  // ==================== ADMIN OVERVIEW & CUSTOMERS CRM ====================
 
-  router.get('/admin/staff', requireAdmin, async (_req, res) => {
+  router.get('/admin/overview', requireStaffOrAdmin, async (req: AuthenticatedRequest, res) => {
     try {
       const pool = getPool();
-      const result = await pool.query(
-        `SELECT id, name, phone, email, role, is_active, created_at
+      const perms = normalizePermissions(req.authUser?.permissions, req.authUser?.role || 'staff');
+      const canOrders = perms.manage_orders;
+      const canChat = perms.manage_chat;
+      const canProducts = perms.manage_products;
+      const canCustomers = perms.view_customers;
+
+      const [productsRes, ordersRes, chatsRes, customersRes] = await Promise.all([
+        pool.query<{ count: string; out_of_stock: string }>(
+          `SELECT COUNT(*) AS count,
+                  SUM(CASE WHEN in_stock = false THEN 1 ELSE 0 END) AS out_of_stock
+           FROM products`
+        ),
+        canOrders
+          ? pool.query<{
+              id: number;
+              order_code: string;
+              customer_name: string;
+              status: string;
+              total_egp: number;
+              created_at: string;
+            }>('SELECT id, order_code, customer_name, status, total_egp, created_at FROM orders ORDER BY created_at DESC LIMIT 30')
+          : Promise.resolve({ rows: [] as any[] }),
+        canChat
+          ? pool.query<{
+              id: number;
+              room_code: string;
+              customer_name: string;
+              status: string;
+              last_message_at: string;
+            }>("SELECT id, room_code, customer_name, status, last_message_at FROM chat_rooms ORDER BY last_message_at DESC LIMIT 20")
+          : Promise.resolve({ rows: [] as any[] }),
+        canCustomers
+          ? pool.query<{ count: string }>("SELECT COUNT(*) AS count FROM users WHERE role = 'customer'")
+          : Promise.resolve({ rows: [{ count: '0' }] }),
+      ]);
+
+      const pendingOrders = ordersRes.rows.filter((o) => o.status === 'pending');
+      const shippingOrders = ordersRes.rows.filter((o) => o.status === 'shipped' || o.status === 'confirmed');
+      const openChats = chatsRes.rows.filter((c) => c.status !== 'closed');
+
+      const alerts: Array<{
+        id: string;
+        type: 'order_new' | 'order_shipping' | 'chat_open' | 'stock_low';
+        titleAr: string;
+        titleEn: string;
+        subtitleAr: string;
+        subtitleEn: string;
+        targetTab: 'orders' | 'chat' | 'store';
+        createdAt: string;
+      }> = [];
+
+      for (const o of pendingOrders.slice(0, 6)) {
+        alerts.push({
+          id: `order-new-${o.id}`,
+          type: 'order_new',
+          titleAr: `طلب جديد ${o.order_code}`,
+          titleEn: `New order ${o.order_code}`,
+          subtitleAr: `${o.customer_name} · ${Number(o.total_egp || 0).toLocaleString('en-US')} EGP`,
+          subtitleEn: `${o.customer_name} · ${Number(o.total_egp || 0).toLocaleString('en-US')} EGP`,
+          targetTab: 'orders',
+          createdAt: o.created_at,
+        });
+      }
+
+      for (const o of shippingOrders.slice(0, 4)) {
+        alerts.push({
+          id: `order-ship-${o.id}`,
+          type: 'order_shipping',
+          titleAr: `طلب ${o.status === 'shipped' ? 'قيد الشحن' : 'قيد التجهيز'}: ${o.order_code}`,
+          titleEn: `Order ${o.status}: ${o.order_code}`,
+          subtitleAr: o.customer_name,
+          subtitleEn: o.customer_name,
+          targetTab: 'orders',
+          createdAt: o.created_at,
+        });
+      }
+
+      for (const c of openChats.slice(0, 5)) {
+        alerts.push({
+          id: `chat-open-${c.id}`,
+          type: 'chat_open',
+          titleAr: `محادثة مفتوحة: ${c.customer_name}`,
+          titleEn: `Open chat: ${c.customer_name}`,
+          subtitleAr: c.room_code,
+          subtitleEn: c.room_code,
+          targetTab: 'chat',
+          createdAt: c.last_message_at,
+        });
+      }
+
+      const outOfStockCount = Number(productsRes.rows[0]?.out_of_stock ?? 0);
+      if (canProducts && outOfStockCount > 0) {
+        alerts.push({
+          id: 'stock-out',
+          type: 'stock_low',
+          titleAr: `${outOfStockCount} منتجات غير متوفرة بالمخزون`,
+          titleEn: `${outOfStockCount} products out of stock`,
+          subtitleAr: 'يرجى مراجعة حالة المخزون في المتجر',
+          subtitleEn: 'Review store inventory availability',
+          targetTab: 'store',
+          createdAt: new Date().toISOString(),
+        });
+      }
+
+      res.json({
+        summary: {
+          totalProducts: Number(productsRes.rows[0]?.count ?? 0),
+          outOfStockCount,
+          pendingOrdersCount: pendingOrders.length,
+          shippingOrdersCount: shippingOrders.length,
+          openChatsCount: openChats.length,
+          registeredCustomersCount: Number(customersRes.rows[0]?.count ?? 0),
+        },
+        alerts,
+      });
+    } catch (error) {
+      console.error('Admin overview failed:', error);
+      res.status(500).json({ error: 'Failed to load dashboard overview' });
+    }
+  });
+
+  router.get('/admin/customers', requirePermission('view_customers'), async (_req, res) => {
+    try {
+      const pool = getPool();
+      const [usersRes, ordersRes, roomsRes] = await Promise.all([
+        pool.query<{
+          id: number;
+          name: string;
+          phone: string;
+          email: string;
+          default_address: string;
+          created_at: string;
+        }>("SELECT id, name, phone, email, default_address, created_at FROM users WHERE role = 'customer' ORDER BY id DESC"),
+        pool.query('SELECT * FROM orders ORDER BY created_at DESC'),
+        pool.query<{ room_code: string; user_id: number | null; customer_phone: string }>(
+          'SELECT room_code, user_id, customer_phone FROM chat_rooms ORDER BY last_message_at DESC'
+        ),
+      ]);
+
+      const customers = aggregateCustomersCrm(usersRes.rows, ordersRes.rows, roomsRes.rows);
+      res.json({ customers });
+    } catch (error) {
+      console.error('Admin customers CRM failed:', error);
+      res.status(500).json({ error: 'Failed to load customer records' });
+    }
+  });
+
+  // ==================== STAFF MANAGEMENT & PERMISSIONS ====================
+
+  router.get('/admin/staff', requirePermission('manage_staff'), async (_req, res) => {
+    try {
+      const pool = getPool();
+      const result = await pool.query<{
+        id: number;
+        name: string;
+        phone: string;
+        email: string;
+        role: UserRole;
+        is_active: boolean;
+        permissions: string;
+        created_at: string;
+      }>(
+        `SELECT id, name, phone, email, role, is_active, permissions, created_at
          FROM users
          WHERE role = 'staff'
          ORDER BY id ASC`
       );
-      res.json({ staff: result.rows });
+      res.json({
+        staff: result.rows.map((row) => ({
+          ...row,
+          permissions: normalizePermissions(row.permissions, row.role),
+        })),
+      });
     } catch (error) {
       console.error('List staff failed:', error);
       res.status(500).json({ error: 'Failed to list staff accounts' });
     }
   });
 
-  router.post('/admin/staff', requireAdmin, async (req, res) => {
+  router.post('/admin/staff', requirePermission('manage_staff'), async (req, res) => {
     try {
       const name = sanitizeText(req.body?.name, 100);
       const email = sanitizeText(req.body?.email, 160).toLowerCase();
       const phone = sanitizeText(req.body?.phone, 30) || '01000000001';
       const password = typeof req.body?.password === 'string' ? req.body.password : '';
+      const permissions = normalizePermissions(req.body?.permissions, 'staff');
 
       if (name.length < 2 || !email || !email.includes('@') || password.length < 6) {
         res.status(400).json({ error: 'Valid name, email, and password (min 6 chars) required.' });
@@ -691,19 +896,25 @@ export function createApiRouter(): express.Router {
 
       const passwordHash = await bcrypt.hash(password, 10);
       const ins = await pool.query(
-        `INSERT INTO users (name, phone, email, password_hash, role, is_active)
-         VALUES ($1, $2, $3, $4, 'staff', true)
-         RETURNING id, name, phone, email, role, is_active, created_at`,
-        [name, phone, email, passwordHash]
+        `INSERT INTO users (name, phone, email, password_hash, role, is_active, permissions)
+         VALUES ($1, $2, $3, $4, 'staff', true, $5)
+         RETURNING id, name, phone, email, role, is_active, permissions, created_at`,
+        [name, phone, email, passwordHash, JSON.stringify(permissions)]
       );
-      res.status(201).json({ member: ins.rows[0] });
+      const row = ins.rows[0];
+      res.status(201).json({
+        member: {
+          ...row,
+          permissions: normalizePermissions(row.permissions, 'staff'),
+        },
+      });
     } catch (error) {
       console.error('Create staff failed:', error);
       res.status(500).json({ error: 'Failed to create staff account' });
     }
   });
 
-  router.patch('/admin/staff/:id', requireAdmin, async (req, res) => {
+  router.patch('/admin/staff/:id', requirePermission('manage_staff'), async (req, res) => {
     try {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
@@ -769,6 +980,12 @@ export function createApiRouter(): express.Router {
         }
       }
 
+      if (req.body?.permissions !== undefined) {
+        const normalizedPerms = normalizePermissions(req.body.permissions, 'staff');
+        values.push(JSON.stringify(normalizedPerms));
+        updates.push(`permissions = $${values.length}`);
+      }
+
       if (updates.length === 0) {
         res.status(400).json({ error: 'No valid fields provided to update.' });
         return;
@@ -779,18 +996,24 @@ export function createApiRouter(): express.Router {
         `UPDATE users
          SET ${updates.join(', ')}
          WHERE id = $${values.length} AND role = 'staff'
-         RETURNING id, name, phone, email, role, is_active, created_at`,
+         RETURNING id, name, phone, email, role, is_active, permissions, created_at`,
         values
       );
 
-      res.json({ member: updated.rows[0] });
+      const row = updated.rows[0];
+      res.json({
+        member: {
+          ...row,
+          permissions: normalizePermissions(row.permissions, 'staff'),
+        },
+      });
     } catch (error) {
       console.error('Update staff failed:', error);
       res.status(500).json({ error: 'Failed to update staff account' });
     }
   });
 
-  router.delete('/admin/staff/:id', requireAdmin, async (req: AuthenticatedRequest, res) => {
+  router.delete('/admin/staff/:id', requirePermission('manage_staff'), async (req: AuthenticatedRequest, res) => {
     try {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
@@ -1156,16 +1379,16 @@ export function createApiRouter(): express.Router {
     }
   };
 
-  router.post('/admin/products', requireStaffOrAdmin, createProductHandler);
-  router.patch('/admin/products/:id', requireStaffOrAdmin, updateProductHandler);
-  router.put('/admin/products/:id', requireStaffOrAdmin, updateProductHandler);
-  router.delete('/admin/products/:id', requireStaffOrAdmin, deleteProductHandler);
+  router.post('/admin/products', requirePermission('manage_products'), createProductHandler);
+  router.patch('/admin/products/:id', requirePermission('manage_products'), updateProductHandler);
+  router.put('/admin/products/:id', requirePermission('manage_products'), updateProductHandler);
+  router.delete('/admin/products/:id', requirePermission('manage_products'), deleteProductHandler);
 
   // Direct REST parity endpoints on /api/products
-  router.post('/products', requireStaffOrAdmin, createProductHandler);
-  router.patch('/products/:id', requireStaffOrAdmin, updateProductHandler);
-  router.put('/products/:id', requireStaffOrAdmin, updateProductHandler);
-  router.delete('/products/:id', requireStaffOrAdmin, deleteProductHandler);
+  router.post('/products', requirePermission('manage_products'), createProductHandler);
+  router.patch('/products/:id', requirePermission('manage_products'), updateProductHandler);
+  router.put('/products/:id', requirePermission('manage_products'), updateProductHandler);
+  router.delete('/products/:id', requirePermission('manage_products'), deleteProductHandler);
 
   // ==================== ORDERS ====================
 
@@ -1424,7 +1647,7 @@ export function createApiRouter(): express.Router {
     }
   });
 
-  router.get('/admin/orders', requireStaffOrAdmin, async (_req, res) => {
+  router.get('/admin/orders', requirePermission('manage_orders'), async (_req, res) => {
     try {
       const pool = getPool();
       const ordersRes = await pool.query('SELECT * FROM orders ORDER BY created_at DESC');
@@ -1440,7 +1663,7 @@ export function createApiRouter(): express.Router {
     }
   });
 
-  router.patch('/admin/orders/:id/status', requireStaffOrAdmin, async (req, res) => {
+  router.patch('/admin/orders/:id/status', requirePermission('manage_orders'), async (req, res) => {
     try {
       const id = Number(req.params.id);
       const status = sanitizeText(req.body?.status, 30) as OrderStatus;
@@ -1524,13 +1747,18 @@ export function createApiRouter(): express.Router {
           res.status(401).json({ error: 'Authentication required for staff replies.' });
           return;
         }
-        const actorRes = await pool.query<{ role: string; is_active: boolean; name: string }>(
-          'SELECT role, is_active, name FROM users WHERE id = $1',
+        const actorRes = await pool.query<{
+          role: UserRole;
+          is_active: boolean;
+          name: string;
+          permissions: string;
+        }>(
+          'SELECT role, is_active, name, permissions FROM users WHERE id = $1',
           [req.authUser.userId]
         );
         const actor = actorRes.rows[0];
-        if (!actor || actor.is_active === false || (actor.role !== 'admin' && actor.role !== 'staff')) {
-          res.status(403).json({ error: 'Active store admin or staff privileges required.' });
+        if (!actor || actor.is_active === false || !hasPermission(actor, 'manage_chat')) {
+          res.status(403).json({ error: 'Active store admin or staff chat privileges required.' });
           return;
         }
         req.authUser.name = actor.name;
@@ -1653,7 +1881,7 @@ export function createApiRouter(): express.Router {
     }
   });
 
-  router.get('/chat/rooms', requireStaffOrAdmin, async (_req, res) => {
+  router.get('/chat/rooms', requirePermission('manage_chat'), async (_req, res) => {
     try {
       const pool = getPool();
       const roomsRes = await pool.query(
@@ -1685,7 +1913,7 @@ export function createApiRouter(): express.Router {
     }
   });
 
-  router.patch('/admin/chat/rooms/:roomCode', requireStaffOrAdmin, async (req, res) => {
+  router.patch('/admin/chat/rooms/:roomCode', requirePermission('manage_chat'), async (req, res) => {
     try {
       const roomCode = sanitizeText(req.params.roomCode, 64);
       const status = req.body?.status === 'closed' ? 'closed' : 'open';
@@ -1763,7 +1991,7 @@ export function createApiRouter(): express.Router {
     },
   });
 
-  router.post('/admin/upload-image', requireStaffOrAdmin, upload.single('image'), (req, res) => {
+  router.post('/admin/upload-image', requirePermission('manage_products'), upload.single('image'), (req, res) => {
     try {
       if (!req.file) {
         res.status(400).json({ error: 'No image file uploaded.' });

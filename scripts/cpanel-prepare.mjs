@@ -76,7 +76,16 @@ function verifyAndPrepareDist() {
     throw new Error('Missing .htaccess in dist/.');
   }
 
-  console.log('✓ Verified dist/ production build, assets, PWA (sw.js + manifest), and .htaccess');
+  const appJsPath = path.join(rootDir, 'app.js');
+  const serverMjsPath = path.join(rootDir, 'server.mjs');
+  if (!fs.existsSync(appJsPath)) {
+    throw new Error('Missing root app.js entrypoint for cPanel Passenger.');
+  }
+  if (!fs.existsSync(serverMjsPath)) {
+    throw new Error('Missing compiled server.mjs bundle. Run "npm run build" to generate it.');
+  }
+
+  console.log('✓ Verified dist/ production build, server.mjs, app.js, PWA (sw.js + manifest), and .htaccess');
 }
 
 function resolvePublicHtmlTarget() {

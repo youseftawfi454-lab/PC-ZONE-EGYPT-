@@ -657,7 +657,7 @@ export function filterAndSortProducts(
 }
 
 export interface AppRoute {
-  view: 'store' | 'product' | 'admin';
+  view: 'store' | 'product' | 'admin' | 'account';
   productId: number | null;
 }
 
@@ -668,6 +668,10 @@ export function parseRoute(pathname: string): AppRoute {
 
   if (lower === '/admin' || lower.startsWith('/admin/')) {
     return { view: 'admin', productId: null };
+  }
+
+  if (lower === '/account' || lower.startsWith('/account/')) {
+    return { view: 'account', productId: null };
   }
 
   const prodMatch = lower.match(/^\/products?\/(\d+)$/);

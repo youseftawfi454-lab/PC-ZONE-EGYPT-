@@ -46,8 +46,9 @@ interface HeaderProps {
   onOpenCompare: () => void;
   user: ApiUser | null;
   onOpenAuth: () => void;
-  activeView: 'store' | 'admin' | 'product';
-  onNavigateView: (view: 'store' | 'admin') => void;
+  onNavigateAccount?: () => void;
+  activeView: 'store' | 'admin' | 'product' | 'account';
+  onNavigateView: (view: 'store' | 'admin' | 'account') => void;
   categoryCounts: Record<string, number>;
   onOpenPCBuilder: () => void;
   inStockOnly?: boolean;
@@ -73,6 +74,7 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenCompare,
   user,
   onOpenAuth,
+  onNavigateAccount,
   activeView,
   onNavigateView,
   categoryCounts,
@@ -181,7 +183,13 @@ export const Header: React.FC<HeaderProps> = ({
 
               <button
                 type="button"
-                onClick={onOpenAuth}
+                onClick={() => {
+                  if (user && onNavigateAccount) {
+                    onNavigateAccount();
+                  } else {
+                    onOpenAuth();
+                  }
+                }}
                 aria-label={user ? user.name : t.login}
                 className="inline-flex items-center gap-1 text-white/90 hover:text-[#1CA3EC] transition-colors cursor-pointer font-semibold whitespace-nowrap shrink-0"
               >
@@ -757,7 +765,11 @@ export const Header: React.FC<HeaderProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    onOpenAuth();
+                    if (user && onNavigateAccount) {
+                      onNavigateAccount();
+                    } else {
+                      onOpenAuth();
+                    }
                     setMenuOpen(false);
                   }}
                   className="w-full flex items-center justify-between px-5 py-3.5 text-sm font-semibold text-white hover:bg-white/10 cursor-pointer"

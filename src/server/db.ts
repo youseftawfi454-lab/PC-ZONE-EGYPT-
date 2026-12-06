@@ -21,6 +21,7 @@ export function resetPoolForTests(): void {
   poolInstance = null;
   usingMemoryFallback = false;
   schemaInitialized = false;
+  initPromise = null;
 }
 
 export function getPool(): DbPool {
@@ -80,9 +81,11 @@ export const SCHEMA_STATEMENTS = [
     role TEXT NOT NULL DEFAULT 'customer' CHECK (role IN ('customer', 'staff', 'admin')),
     is_active BOOLEAN NOT NULL DEFAULT true,
     default_address TEXT NOT NULL DEFAULT '',
+    permissions TEXT NOT NULL DEFAULT '{}',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
   )`,
   `ALTER TABLE users ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT true`,
+  `ALTER TABLE users ADD COLUMN IF NOT EXISTS permissions TEXT NOT NULL DEFAULT '{}'`,
   `CREATE TABLE IF NOT EXISTS products (
     id SERIAL PRIMARY KEY,
     sku TEXT NOT NULL UNIQUE,
@@ -200,13 +203,23 @@ export const SCHEMA_STATEMENTS = [
 ];
 
 let schemaInitialized = false;
+let initPromise: Promise<void> | null = null;
 
 export async function initializeDatabase(): Promise<void> {
-  const pool = getPool();
-  for (const statement of SCHEMA_STATEMENTS) {
-    await pool.query(statement);
+  if (schemaInitialized) return;
+  if (initPromise) return initPromise;
+  initPromise = (async () => {
+    const pool = getPool();
+    for (const statement of SCHEMA_STATEMENTS) {
+      await pool.query(statement);
+    }
+    schemaInitialized = true;
+  })();
+  try {
+    await initPromise;
+  } finally {
+    initPromise = null;
   }
-  schemaInitialized = true;
 }
 
 export async function ensureInitialized(): Promise<void> {

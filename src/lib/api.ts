@@ -1,6 +1,7 @@
 import type { PaymentMethodRecord } from '../shared/catalogLogic';
+import type { CrmCustomerRecord, StaffPermissions } from '../shared/permissions';
 
-export type { PaymentMethodRecord };
+export type { CrmCustomerRecord, PaymentMethodRecord, StaffPermissions };
 
 const AUTH_STORAGE_KEY = 'pczone_auth_token';
 
@@ -47,6 +48,29 @@ export interface ApiUser {
   role: 'customer' | 'staff' | 'admin';
   is_active?: boolean;
   default_address?: string;
+  permissions?: StaffPermissions;
+}
+
+export interface StaffMember {
+  id: number;
+  name: string;
+  phone: string;
+  email: string;
+  role: 'admin' | 'staff';
+  is_active: boolean;
+  permissions?: StaffPermissions;
+  created_at?: string;
+}
+
+export interface AdminAlertItem {
+  id: string;
+  type: 'order_new' | 'order_shipping' | 'chat_open' | 'stock_low';
+  titleAr: string;
+  titleEn: string;
+  subtitleAr: string;
+  subtitleEn: string;
+  targetTab: 'overview' | 'store' | 'products' | 'orders' | 'customers' | 'staff' | 'payments' | 'chat';
+  createdAt: string;
 }
 
 export interface PaymentConfig {
@@ -120,6 +144,7 @@ export async function apiFetch<T = any>(
   if (!headers.has('Content-Type') && options.body && !(options.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
   }
+  headers.set('Accept', 'application/json');
   headers.set('X-Requested-With', 'XMLHttpRequest');
   const token = getAuthToken();
   if (token && !headers.has('Authorization')) {
@@ -141,26 +166,40 @@ export async function apiFetch<T = any>(
     throw err;
   }
 
-  let data: any = {};
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
   const text = await response.text();
-  if (text) {
-    const trimmed = text.trim();
-    if (trimmed.startsWith('<')) {
+  const trimmed = text.trim();
+  let data: any = {};
+
+  if (trimmed) {
+    const looksHtml = trimmed.startsWith('<');
+    const isJsonContent = contentType.includes('application/json') || contentType.includes('+json');
+
+    if (looksHtml) {
       data = {
         error: 'Server returned HTML instead of JSON. Please verify backend API routing.',
       };
-    } else {
+    } else if (isJsonContent || trimmed.startsWith('{') || trimmed.startsWith('[')) {
       try {
         data = JSON.parse(text);
       } catch {
-        data = { error: trimmed.slice(0, 200) };
+        data = {
+          error: 'Invalid JSON response from server.',
+        };
       }
+    } else {
+      data = { error: trimmed.slice(0, 200) };
+    }
+
+    if (!isJsonContent && !response.ok && !data?.error) {
+      data = {
+        error: `Unexpected server response (${response.status}).`,
+      };
     }
   }
 
   if (!response.ok) {
     if (response.status === 401 && path !== '/api/auth/login') {
-      // Clear stale token cleanly when server rejects auth
       setAuthToken(null);
     }
     const err = new Error(data?.error || `HTTP ${response.status}`) as Error & {
@@ -169,6 +208,14 @@ export async function apiFetch<T = any>(
     };
     err.status = response.status;
     err.errorAr = data?.errorAr;
+    throw err;
+  }
+
+  if (trimmed && !contentType.includes('application/json') && !contentType.includes('+json') && trimmed.startsWith('<')) {
+    const err = new Error('Server returned HTML instead of JSON. Please verify backend API routing.') as Error & {
+      status?: number;
+    };
+    err.status = 502;
     throw err;
   }
 

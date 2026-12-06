@@ -12,6 +12,7 @@ interface AuthModalProps {
   onAuthSuccess: (user: ApiUser, token?: string) => void;
   onLogout: () => void;
   onOpenChat?: () => void;
+  onOpenPortal?: () => void;
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({
@@ -22,6 +23,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onAuthSuccess,
   onLogout,
   onOpenChat,
+  onOpenPortal,
 }) => {
   const t = TEXT[lang];
   const [tab, setTab] = useState<'login' | 'register' | 'track'>('login');
@@ -289,6 +291,30 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </form>
               )}
             </div>
+
+            {onOpenPortal && (
+              <button
+                type="button"
+                onClick={onOpenPortal}
+                className="w-full flex items-center justify-between px-4 py-3 rounded-2xl bg-[#162A45] hover:bg-[#0099E5] text-white transition-colors cursor-pointer"
+              >
+                <div className="text-start">
+                  <div className="text-xs font-extrabold">
+                    {lang === 'ar'
+                      ? 'بوابة العميل (طلباتي، فواتيري، مدفوعاتي)'
+                      : 'Customer Portal (Orders, Invoices, Payments)'}
+                  </div>
+                  <div className="text-[11px] text-sky-100/80">
+                    {lang === 'ar'
+                      ? 'عرض الفواتير التفصيلية ومتابعة حالة الشحن والتواصل المباشر'
+                      : 'View itemized invoices, shipping tracker & direct sales chat'}
+                  </div>
+                </div>
+                <span className="text-xs font-bold shrink-0">
+                  {lang === 'ar' ? 'دخول' : 'Open'}
+                </span>
+              </button>
+            )}
 
             {onOpenChat && (
               <button

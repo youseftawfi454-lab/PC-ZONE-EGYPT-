@@ -1,9 +1,11 @@
-import { Component, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AdminDashboard } from './components/AdminDashboard.tsx';
 import { AuthModal } from './components/AuthModal.tsx';
 import { CartDrawer } from './components/CartDrawer.tsx';
 import { CheckoutModal } from './components/CheckoutModal.tsx';
 import { CompareWishlistModal } from './components/CompareWishlistModal.tsx';
+import { CustomerDashboard } from './components/CustomerDashboard.tsx';
+import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { Header } from './components/Header.tsx';
 import { HeroSection } from './components/HeroSection.tsx';
 import { LiveChatWidget } from './components/LiveChatWidget.tsx';
@@ -32,61 +34,6 @@ import {
 const DEFAULT_PAYMENT_CONFIG: PaymentConfig = {
   instapayHandle: 'pczonestore@instapay',
 };
-
-interface AdminErrorBoundaryProps {
-  lang: Lang;
-  onBackToStore: () => void;
-  children: ReactNode;
-}
-
-interface AdminErrorBoundaryState {
-  hasError: boolean;
-  message: string;
-}
-
-class AdminErrorBoundary extends Component<AdminErrorBoundaryProps, AdminErrorBoundaryState> {
-  constructor(props: AdminErrorBoundaryProps) {
-    super(props);
-    this.state = { hasError: false, message: '' };
-  }
-
-  static getDerivedStateFromError(error: Error): AdminErrorBoundaryState {
-    return { hasError: true, message: error?.message || 'Unexpected error in Admin Dashboard' };
-  }
-
-  render() {
-    if (this.state.hasError) {
-      const isAr = this.props.lang === 'ar';
-      return (
-        <section className="max-w-lg mx-auto px-4 py-12">
-          <div className="rounded-2xl bg-white dark:bg-slate-900 border border-rose-200 dark:border-rose-800 p-6 space-y-4 text-center shadow-sm">
-            <h1 className="text-lg font-extrabold text-rose-600 dark:text-rose-400">
-              {isAr ? 'تعذر تحميل لوحة التحكم' : 'Unable to load Admin Dashboard'}
-            </h1>
-            <p className="text-xs text-slate-600 dark:text-slate-300">{this.state.message}</p>
-            <div className="flex items-center justify-center gap-3">
-              <button
-                type="button"
-                onClick={() => this.setState({ hasError: false, message: '' })}
-                className="px-4 py-2 rounded-xl bg-[#1d8cd8] text-white text-xs font-bold cursor-pointer"
-              >
-                {isAr ? 'إعادة المحاولة' : 'Retry'}
-              </button>
-              <button
-                type="button"
-                onClick={this.props.onBackToStore}
-                className="px-4 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold cursor-pointer"
-              >
-                {isAr ? 'العودة للمتجر' : 'Back to Store'}
-              </button>
-            </div>
-          </div>
-        </section>
-      );
-    }
-    return this.props.children;
-  }
-}
 
 export default function App() {
   const [lang, setLang] = useState<Lang>(() => {
@@ -174,6 +121,14 @@ export default function App() {
       window.history.pushState({}, '', '/admin');
     }
     setRoute({ view: 'admin', productId: null });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  const navigateToAccount = useCallback(() => {
+    if (window.location.pathname !== '/account') {
+      window.history.pushState({}, '', '/account');
+    }
+    setRoute({ view: 'account', productId: null });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -401,56 +356,65 @@ export default function App() {
 
   return (
     <div className="min-h-screen overflow-x-hidden bg-[#F4F7FA] dark:bg-[#09111e] text-slate-900 dark:text-slate-100 transition-colors">
-      <Header
-        lang={lang}
-        onToggleLang={() => setLang((prev) => (prev === 'ar' ? 'en' : 'ar'))}
-        darkMode={darkMode}
-        onToggleDark={() => setDarkMode((prev) => !prev)}
-        searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
-        selectedCategory={selectedCategory}
-        onSelectCategory={(cat) => {
-          setDrawerFilter(null);
-          setSelectedCategory(cat);
-          navigateToStore();
-        }}
-        drawerFilter={drawerFilter}
-        onSelectDrawerFilter={(filter) => {
-          setDrawerFilter(filter);
-          navigateToStore();
-        }}
-        cartCount={cart.reduce((s, i) => s + i.quantity, 0)}
-        wishlistCount={wishlistIds.length}
-        compareCount={compareIds.length}
-        onOpenCart={() => setCartOpen(true)}
-        onOpenWishlist={() => setListModalMode('wishlist')}
-        onOpenCompare={() => setListModalMode('compare')}
-        user={user}
-        onOpenAuth={() => setAuthOpen(true)}
-        activeView={route.view}
-        onNavigateView={(view) => {
-          if (view === 'admin') navigateToAdmin();
-          else navigateToStore();
-        }}
-        categoryCounts={categoryCounts}
-        onOpenPCBuilder={() => setPcBuilderOpen(true)}
-        inStockOnly={inStockOnly}
-        onToggleInStockOnly={() => {
-          setInStockOnly((v) => !v);
-          navigateToStore();
-        }}
-      />
+      {route.view !== 'admin' && (
+        <Header
+          lang={lang}
+          onToggleLang={() => setLang((prev) => (prev === 'ar' ? 'en' : 'ar'))}
+          darkMode={darkMode}
+          onToggleDark={() => setDarkMode((prev) => !prev)}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          selectedCategory={selectedCategory}
+          onSelectCategory={(cat) => {
+            setDrawerFilter(null);
+            setSelectedCategory(cat);
+            navigateToStore();
+          }}
+          drawerFilter={drawerFilter}
+          onSelectDrawerFilter={(filter) => {
+            setDrawerFilter(filter);
+            navigateToStore();
+          }}
+          cartCount={cart.reduce((s, i) => s + i.quantity, 0)}
+          wishlistCount={wishlistIds.length}
+          compareCount={compareIds.length}
+          onOpenCart={() => setCartOpen(true)}
+          onOpenWishlist={() => setListModalMode('wishlist')}
+          onOpenCompare={() => setListModalMode('compare')}
+          user={user}
+          onOpenAuth={() => setAuthOpen(true)}
+          onNavigateAccount={navigateToAccount}
+          activeView={route.view}
+          onNavigateView={(view) => {
+            if (view === 'admin') navigateToAdmin();
+            else if (view === 'account') navigateToAccount();
+            else navigateToStore();
+          }}
+          categoryCounts={categoryCounts}
+          onOpenPCBuilder={() => setPcBuilderOpen(true)}
+          inStockOnly={inStockOnly}
+          onToggleInStockOnly={() => {
+            setInStockOnly((v) => !v);
+            navigateToStore();
+          }}
+        />
+      )}
 
       <main>
         {route.view === 'admin' ? (
           !authChecked ? (
-            <section className="max-w-md mx-auto px-4 py-16 text-center">
+            <section dir="rtl" className="min-h-screen flex items-center justify-center px-4">
               <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 text-sm font-semibold text-slate-600 dark:text-slate-300">
-                {lang === 'ar' ? 'جاري التحقق من الجلسة...' : 'Verifying admin session...'}
+                جاري التحقق من جلسة الإدارة...
               </div>
             </section>
           ) : (
-            <AdminErrorBoundary lang={lang} onBackToStore={navigateToStore}>
+            <ErrorBoundary
+              lang="ar"
+              titleAr="تعذر تحميل لوحة الإدارة"
+              titleEn="Unable to load Admin Dashboard"
+              onBackToStore={navigateToStore}
+            >
               <AdminDashboard
                 lang={lang}
                 user={user}
@@ -464,8 +428,44 @@ export default function App() {
                 onLogout={handleLogout}
                 onBackToStore={navigateToStore}
               />
-            </AdminErrorBoundary>
+            </ErrorBoundary>
           )
+        ) : route.view === 'account' ? (
+          <>
+            <ErrorBoundary
+              lang={lang}
+              titleAr="تعذر تحميل بوابة العميل"
+              titleEn="Unable to load Customer Dashboard"
+              onBackToStore={navigateToStore}
+            >
+              <CustomerDashboard
+                lang={lang}
+                user={user}
+                authChecked={authChecked}
+                onAuthSuccess={(u, token) => {
+                  if (token) setAuthToken(token);
+                  setUser(u);
+                }}
+                onOpenAuth={() => setAuthOpen(true)}
+                onOpenChat={() => setChatOpenSignal((s) => s + 1)}
+                onLogout={handleLogout}
+                onBackToStore={navigateToStore}
+              />
+            </ErrorBoundary>
+
+            <TrustAndFooter
+              lang={lang}
+              onSelectCategory={(cat) => {
+                setDrawerFilter(null);
+                setSelectedCategory(cat);
+                navigateToStore();
+              }}
+              onOpenAuth={() => setAuthOpen(true)}
+              onOpenCart={() => setCartOpen(true)}
+              onOpenWishlist={() => setListModalMode('wishlist')}
+              onOpenPCBuilder={() => setPcBuilderOpen(true)}
+            />
+          </>
         ) : route.view === 'product' ? (
           <>
             <ProductDetailPage
@@ -600,6 +600,10 @@ export default function App() {
         onOpenChat={() => {
           setAuthOpen(false);
           setChatOpenSignal((s) => s + 1);
+        }}
+        onOpenPortal={() => {
+          setAuthOpen(false);
+          navigateToAccount();
         }}
       />
 

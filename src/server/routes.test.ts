@@ -547,6 +547,109 @@ test('Full-stack API lifecycle: seed, auth, admin product/stock CRUD, order & li
       headers: { Authorization: `Bearer ${activeStaffToken}` },
     });
     assert.equal(deletedStaffCheck.status, 401);
+
+    // 11. Granular staff permissions enforcement & Customers CRM endpoint
+    const permStaffRes = await fetch(`${srv.baseUrl}/api/admin/staff`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${setupData.token}`,
+      },
+      body: JSON.stringify({
+        name: 'Tarek Restricted',
+        email: 'tarek.staff@pczonestore.com',
+        phone: '01033445566',
+        password: 'tarekpassword123',
+        permissions: {
+          manage_products: true,
+          manage_orders: true,
+          manage_chat: false,
+          view_customers: true,
+          manage_payments: false,
+          manage_staff: false,
+        },
+      }),
+    });
+    assert.equal(permStaffRes.status, 201);
+    const permStaff = ((await permStaffRes.json()) as { member: any }).member;
+    assert.equal(permStaff.permissions.manage_chat, false);
+    assert.equal(permStaff.permissions.manage_products, true);
+
+    const tarekLogin = await fetch(`${srv.baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: 'tarek.staff@pczonestore.com',
+        password: 'tarekpassword123',
+      }),
+    });
+    const tarekToken = ((await tarekLogin.json()) as { token: string }).token;
+
+    // Allowed: CRM customers & orders & overview
+    const crmRes = await fetch(`${srv.baseUrl}/api/admin/customers`, {
+      headers: { Authorization: `Bearer ${tarekToken}` },
+    });
+    assert.equal(crmRes.status, 200);
+    const crmData = (await crmRes.json()) as { customers: any[] };
+    assert.ok(crmData.customers.some((c) => c.email === 'karim@example.com'));
+
+    const overviewRes = await fetch(`${srv.baseUrl}/api/admin/overview`, {
+      headers: { Authorization: `Bearer ${tarekToken}` },
+    });
+    assert.equal(overviewRes.status, 200);
+    const overviewData = (await overviewRes.json()) as { summary: any; alerts: any[] };
+    assert.ok(overviewData.summary.totalProducts >= 10);
+
+    // Denied: chat rooms & payment methods & staff management
+    assert.equal(
+      (
+        await fetch(`${srv.baseUrl}/api/chat/rooms`, {
+          headers: { Authorization: `Bearer ${tarekToken}` },
+        })
+      ).status,
+      403
+    );
+    assert.equal(
+      (
+        await fetch(`${srv.baseUrl}/api/admin/payment-methods`, {
+          headers: { Authorization: `Bearer ${tarekToken}` },
+        })
+      ).status,
+      403
+    );
+
+    // Admin revokes manage_products from Tarek -> creating product returns 403 immediately
+    const revokeRes = await fetch(`${srv.baseUrl}/api/admin/staff/${permStaff.id}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${setupData.token}`,
+      },
+      body: JSON.stringify({
+        permissions: {
+          manage_products: false,
+          manage_orders: true,
+          manage_chat: false,
+          view_customers: true,
+        },
+      }),
+    });
+    assert.equal(revokeRes.status, 200);
+
+    const deniedProdRes = await fetch(`${srv.baseUrl}/api/admin/products`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tarekToken}`,
+      },
+      body: JSON.stringify({
+        name_en: 'Blocked Product',
+        category: 'laptops',
+        brand: 'Dell',
+        price_egp: 19000,
+      }),
+    });
+    assert.equal(deniedProdRes.status, 403);
   } finally {
     await srv.close();
   }

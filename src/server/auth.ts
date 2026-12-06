@@ -5,6 +5,12 @@ import path from 'node:path';
 import jwt from 'jsonwebtoken';
 import type { Request, Response, NextFunction } from 'express';
 import { getPool } from './db.ts';
+import {
+  hasPermission,
+  normalizePermissions,
+  type StaffPermissionKey,
+  type StaffPermissions,
+} from '../shared/permissions.ts';
 
 function resolveFallbackSecret(): string {
   const secretFile = path.join(os.tmpdir(), 'pczone_store_dev_jwt_secret');
@@ -36,6 +42,7 @@ export interface AuthTokenPayload {
   email: string;
   role: UserRole;
   name: string;
+  permissions?: StaffPermissions;
 }
 
 export interface AuthenticatedRequest extends Request {
@@ -155,7 +162,13 @@ export function attachAuthUser(
 async function loadActiveUser(
   req: AuthenticatedRequest,
   res: Response
-): Promise<{ id: number; role: UserRole; is_active: boolean; name: string } | null> {
+): Promise<{
+  id: number;
+  role: UserRole;
+  is_active: boolean;
+  name: string;
+  permissions: StaffPermissions;
+} | null> {
   if (!req.authUser) {
     res.status(401).json({ error: 'Authentication required' });
     return null;
@@ -167,7 +180,8 @@ async function loadActiveUser(
       role: UserRole;
       is_active: boolean;
       name: string;
-    }>('SELECT id, role, is_active, name FROM users WHERE id = $1', [req.authUser.userId]);
+      permissions: string;
+    }>('SELECT id, role, is_active, name, permissions FROM users WHERE id = $1', [req.authUser.userId]);
 
     if (result.rows.length === 0) {
       res.status(401).json({ error: 'Account no longer exists' });
@@ -180,9 +194,17 @@ async function loadActiveUser(
       return null;
     }
 
+    const normalizedPerms = normalizePermissions(dbUser.permissions, dbUser.role);
     req.authUser.role = dbUser.role;
     req.authUser.name = dbUser.name;
-    return dbUser;
+    req.authUser.permissions = normalizedPerms;
+    return {
+      id: dbUser.id,
+      role: dbUser.role,
+      is_active: dbUser.is_active,
+      name: dbUser.name,
+      permissions: normalizedPerms,
+    };
   } catch (error) {
     console.error('Auth verification error:', error);
     res.status(500).json({ error: 'Authentication verification failed' });
@@ -226,4 +248,23 @@ export async function requireStaffOrAdmin(
     return;
   }
   next();
+}
+
+export function requirePermission(permission: StaffPermissionKey) {
+  return async (
+    req: AuthenticatedRequest,
+    res: Response,
+    next: NextFunction
+  ): Promise<void> => {
+    const dbUser = await loadActiveUser(req, res);
+    if (!dbUser) return;
+    if (!hasPermission(dbUser, permission)) {
+      res.status(403).json({
+        error: `Permission denied: ${permission}`,
+        errorAr: 'ليس لديك الصلاحية اللازمة لتنفيذ هذا الإجراء.',
+      });
+      return;
+    }
+    next();
+  };
 }

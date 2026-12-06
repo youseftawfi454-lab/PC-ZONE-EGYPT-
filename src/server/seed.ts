@@ -300,8 +300,20 @@ export const SEED_PRODUCTS = [
 ];
 
 let seeded = false;
+let seedPromise: Promise<void> | null = null;
 
 export async function seedDatabase(): Promise<void> {
+  if (seeded) return;
+  if (seedPromise) return seedPromise;
+  seedPromise = runSeedDatabase();
+  try {
+    await seedPromise;
+  } finally {
+    seedPromise = null;
+  }
+}
+
+async function runSeedDatabase(): Promise<void> {
   if (seeded) return;
   await initializeDatabase();
   const pool = getPool();
@@ -571,4 +583,5 @@ export async function seedDatabase(): Promise<void> {
 
 export function resetSeedStateForTests(): void {
   seeded = false;
+  seedPromise = null;
 }

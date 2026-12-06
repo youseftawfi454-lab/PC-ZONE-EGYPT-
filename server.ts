@@ -11,11 +11,17 @@ import { seedDatabase } from './src/server/seed.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 3000);
-const isProduction = process.env.NODE_ENV === 'production';
+const entryScript = path.basename(process.argv[1] || '').toLowerCase();
+const isBundledServer = entryScript === 'server.mjs' || entryScript === 'app.js';
+const isProduction = process.env.NODE_ENV === 'production' || isBundledServer;
+
+let activeHttpServer: http.Server | null = null;
+let shuttingDown = false;
 
 async function startServer() {
   const app = express();
   const httpServer = http.createServer(app);
+  activeHttpServer = httpServer;
   app.set('trust proxy', 1);
 
   const allowedOrigin = process.env.ALLOWED_ORIGIN?.trim();
@@ -32,6 +38,16 @@ async function startServer() {
   );
 
   app.use(express.json({ limit: '1mb' }));
+
+  // Ensure malformed JSON payloads return structured JSON instead of HTML error pages
+  app.use((err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (err && err instanceof SyntaxError && 'body' in err) {
+      res.status(400).json({ error: 'Invalid JSON request body.' });
+      return;
+    }
+    next(err);
+  });
+
   app.use('/uploads', express.static(path.resolve(__dirname, 'public/uploads')));
   app.use('/uploads', (_req, res) => {
     res.status(404).json({ error: 'Uploaded file not found' });
@@ -42,7 +58,9 @@ async function startServer() {
   app.use('/api', createApiRouter());
 
   if (!isProduction) {
-    const { createServer: createViteServer } = await import('vite');
+    // Dynamic import only in development so Vite/esbuild/lightningcss are never loaded or bundled in production
+    const viteModule = 'vite';
+    const { createServer: createViteServer } = await import(viteModule);
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -78,7 +96,11 @@ async function startServer() {
           },
         })
       );
-      app.get('*', (_req, res) => {
+      app.get('*', (req, res) => {
+        if (req.path.startsWith('/api/') || req.path === '/api') {
+          res.status(404).json({ error: 'API endpoint not found' });
+          return;
+        }
         res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
         res.sendFile(path.join(staticDir, 'index.html'));
       });
@@ -88,13 +110,44 @@ async function startServer() {
   await ensureInitialized();
   await seedDatabase();
 
-  httpServer.listen(PORT, '0.0.0.0', () => {
-    const mode = isUsingMemoryFallback()
-      ? 'Preview In-Memory PostgreSQL Engine (configure DB_HOST/DATABASE_URL for external PostgreSQL)'
-      : 'Connected to External PostgreSQL';
-    console.log(`PC Zone Store server listening on http://0.0.0.0:${PORT} [${mode}]`);
+  httpServer.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(
+        `[PC Zone Store] Port ${PORT} is already in use. Passenger/cPanel restart should release the old worker automatically.`
+      );
+      process.exitCode = 1;
+      return;
+    }
+    console.error('[PC Zone Store] HTTP server error:', err);
+  });
+
+  await new Promise<void>((resolve) => {
+    httpServer.listen(PORT, '0.0.0.0', () => {
+      const mode = isUsingMemoryFallback()
+        ? 'Preview In-Memory PostgreSQL Engine (configure DB_HOST/DATABASE_URL for external PostgreSQL)'
+        : 'Connected to External PostgreSQL';
+      console.log(`PC Zone Store server listening on http://0.0.0.0:${PORT} [${mode}]`);
+      resolve();
+    });
   });
 }
+
+function gracefulShutdown(signal: string) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  if (activeHttpServer) {
+    activeHttpServer.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 3000).unref();
+  } else {
+    console.log(`Received ${signal}, exiting cleanly.`);
+    process.exit(0);
+  }
+}
+
+process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 
 startServer().catch((err) => {
   console.error('Fatal server startup error:', err);
