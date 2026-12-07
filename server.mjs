@@ -3134,6 +3134,17 @@ async function startServer() {
   });
   app.use("/brands", express2.static(path3.resolve(__dirname, "public/brands")));
   app.use("/api", createApiRouter());
+  app.use("/api/*", (req, res) => {
+    res.status(404).json({ error: "API endpoint not found", path: req.originalUrl });
+  });
+  app.use("/api", (err, req, res, _next) => {
+    const status = Number(err.status || err.statusCode || 500);
+    const message = err.message || "Internal Server Error";
+    console.error(`[PC Zone Store] API Error on ${req.method} ${req.originalUrl}:`, err);
+    if (!res.headersSent) {
+      res.status(status).json({ error: message });
+    }
+  });
   if (!isProduction) {
     const viteModule = "vite";
     const { createServer: createViteServer } = await import(viteModule);

@@ -283,6 +283,9 @@ export const CustomerDashboard: React.FC<CustomerDashboardProps> = ({
               <div className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 break-all">
                 {user.email} · <span className="font-mono-num">{user.phone}</span>
               </div>
+              <div className="text-[10px] text-[#0099E5] font-semibold mt-0.5">
+                {isAr ? 'حساب عميل موثق — إصدار 2.5.0' : 'Verified Customer Account — v2.5.0'}
+              </div>
               {user.default_address && (
                 <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                   {isAr ? 'عنوان التوصيل:' : 'Delivery Address:'} {user.default_address}

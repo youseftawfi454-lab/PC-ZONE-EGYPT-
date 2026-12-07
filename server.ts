@@ -57,6 +57,21 @@ async function startServer() {
   // CRITICAL ROUTING ORDER: Register all /api/* routes BEFORE Vite or static SPA fallback
   app.use('/api', createApiRouter());
 
+  // Guarantee all unmatched /api/* requests return strict JSON 404 instead of HTML
+  app.use('/api/*', (req, res) => {
+    res.status(404).json({ error: 'API endpoint not found', path: req.originalUrl });
+  });
+
+  // Guarantee all API errors return strict JSON instead of HTML error pages
+  app.use('/api', (err: any, req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    const status = Number(err.status || err.statusCode || 500);
+    const message = err.message || 'Internal Server Error';
+    console.error(`[PC Zone Store] API Error on ${req.method} ${req.originalUrl}:`, err);
+    if (!res.headersSent) {
+      res.status(status).json({ error: message });
+    }
+  });
+
   if (!isProduction) {
     // Dynamic import only in development so Vite/esbuild/lightningcss are never loaded or bundled in production
     const viteModule = 'vite';

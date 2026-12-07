@@ -1309,6 +1309,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       </nav>
 
       <div className="p-3 border-t border-white/10 space-y-2">
+        <div className="px-2 py-1 text-[10px] text-sky-200/70 font-mono text-center">
+          PC Zone Store v2.5.0 (cPanel Prod)
+        </div>
         <button
           type="button"
           onClick={onBackToStore}
