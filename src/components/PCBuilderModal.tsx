@@ -1,20 +1,34 @@
 import React, { useState, useMemo } from 'react';
 import {
-  X,
-  Plus,
-  Cpu,
-  Monitor,
-  HardDrive,
-  ShoppingCart,
-  RefreshCw,
+  AlertTriangle,
   Check,
+  CheckCircle2,
+  Cpu,
+  HardDrive,
   Layers,
-  Trash2,
+  Monitor,
+  Plus,
+  RefreshCw,
   Search,
+  ShoppingCart,
+  Sparkles,
+  Trash2,
+  X,
 } from 'lucide-react';
 import type { Lang } from '../i18n/translations.ts';
 import type { Product } from '../shared/catalogLogic.ts';
 import { formatEgpPrice, getPrimaryProductImage } from '../shared/catalogLogic.ts';
+import {
+  checkBuildCompatibility,
+  extractMemoryType,
+  extractPlatformType,
+  filterBuilderSlotProducts,
+  READY_PC_BUILDER_PRESETS,
+  type BuilderMemoryFilter,
+  type BuilderPlatformFilter,
+  type BuilderSlotKey,
+  type PcBuilderReadyPreset,
+} from '../shared/siteConfig.ts';
 
 const BuilderThumb: React.FC<{ imageUrl?: string; alt: string }> = ({ imageUrl, alt }) => {
   const [failed, setFailed] = useState(false);
@@ -42,7 +56,7 @@ interface PCBuilderModalProps {
   onOpenCart: () => void;
 }
 
-export type SlotKey = 'cpu' | 'gpu' | 'motherboard' | 'ram' | 'storage' | 'psu' | 'case' | 'monitor';
+export type SlotKey = BuilderSlotKey;
 
 export interface SlotDefinition {
   key: SlotKey;
@@ -53,38 +67,14 @@ export interface SlotDefinition {
 
 export const PC_BUILDER_SLOTS: SlotDefinition[] = [
   { key: 'cpu', titleEn: 'CPU / Processor', titleAr: 'المعالج (البروسيسور)', icon: Cpu },
-  { key: 'gpu', titleEn: 'GPU / Graphics Card', titleAr: 'كارت الشاشة (GPU)', icon: Layers },
   { key: 'motherboard', titleEn: 'Motherboard', titleAr: 'اللوحة الأم (Motherboard)', icon: Cpu },
-  { key: 'ram', titleEn: 'RAM Memory', titleAr: 'الرام (RAM)', icon: HardDrive },
-  { key: 'storage', titleEn: 'Storage (SSD / HDD)', titleAr: 'وحدات التخزين (SSD / HDD)', icon: HardDrive },
+  { key: 'ram', titleEn: 'RAM Memory', titleAr: 'الرام (DDR3 / DDR4 / DDR5)', icon: HardDrive },
+  { key: 'gpu', titleEn: 'GPU / Graphics Card', titleAr: 'كارت الشاشة (VGA / GPU)', icon: Layers },
+  { key: 'storage', titleEn: 'Storage (SSD / HDD)', titleAr: 'وحدات التخزين (NVMe / SSD)', icon: HardDrive },
   { key: 'psu', titleEn: 'Power Supply (PSU)', titleAr: 'مزود الطاقة (Power Supply)', icon: Cpu },
   { key: 'case', titleEn: 'PC Case', titleAr: 'صندوق الكمبيوتر (Case)', icon: Monitor },
   { key: 'monitor', titleEn: 'Monitor', titleAr: 'الشاشة (Monitor)', icon: Monitor },
 ];
-
-function matchProductToSlot(p: Product, slotKey: SlotKey): boolean {
-  const text = `${p.name_en} ${p.name_ar} ${p.specs_en} ${p.specs_ar} ${p.category} ${p.brand}`.toLowerCase();
-  switch (slotKey) {
-    case 'cpu':
-      return text.includes('cpu') || text.includes('processor') || text.includes('i3') || text.includes('i5') || text.includes('i7') || text.includes('i9') || text.includes('ryzen') || text.includes('معالج') || text.includes('بروسيسور');
-    case 'gpu':
-      return text.includes('gpu') || text.includes('rtx') || text.includes('gtx') || text.includes('radeon') || text.includes('graphics') || text.includes('كارت') || text.includes('شاشة');
-    case 'motherboard':
-      return text.includes('motherboard') || text.includes('board') || text.includes('lga') || text.includes('am4') || text.includes('am5') || text.includes('لوحة');
-    case 'ram':
-      return text.includes('ram') || text.includes('memory') || text.includes('ddr4') || text.includes('ddr5') || text.includes('رام');
-    case 'storage':
-      return text.includes('ssd') || text.includes('hdd') || text.includes('nvme') || text.includes('m.2') || text.includes('storage') || text.includes('هارد') || text.includes('تخزين');
-    case 'psu':
-      return text.includes('psu') || text.includes('power') || text.includes('supply') || text.includes('watt') || text.includes('باور') || text.includes('سبلاي');
-    case 'case':
-      return text.includes('case') || text.includes('tower') || text.includes('chassis') || text.includes('كيسة');
-    case 'monitor':
-      return text.includes('monitor') || text.includes('screen') || text.includes('display') || text.includes('144hz') || text.includes('240hz') || text.includes('شاشة');
-    default:
-      return false;
-  }
-}
 
 export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
   lang,
@@ -105,26 +95,34 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
     monitor: null,
   });
 
+  const [platformFilter, setPlatformFilter] = useState<BuilderPlatformFilter>('all');
+  const [memoryFilter, setMemoryFilter] = useState<BuilderMemoryFilter>('all');
   const [activeSlot, setActiveSlot] = useState<SlotKey | null>(null);
   const [pickerSearch, setPickerSearch] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
+  // Strict hardware/component filtering — NEVER falls back to laptops or prebuilt desktops!
   const availableProductsForSlot = useMemo(() => {
     if (!activeSlot) return [];
-    const matched = products.filter((p) => matchProductToSlot(p, activeSlot));
-    const list = matched.length > 0 ? matched : products;
-    if (!pickerSearch.trim()) return list;
-    const q = pickerSearch.toLowerCase();
-    return list.filter(
-      (p) =>
-        p.name_en.toLowerCase().includes(q) ||
-        p.name_ar.toLowerCase().includes(q) ||
-        p.brand.toLowerCase().includes(q)
+    return filterBuilderSlotProducts(
+      products,
+      activeSlot,
+      platformFilter,
+      memoryFilter,
+      pickerSearch
     );
-  }, [activeSlot, products, pickerSearch]);
+  }, [activeSlot, products, platformFilter, memoryFilter, pickerSearch]);
+
+  const compatibility = useMemo(
+    () => checkBuildCompatibility(selectedComponents),
+    [selectedComponents]
+  );
 
   const totalPriceEgp = useMemo(() => {
-    return Object.values(selectedComponents).reduce((sum, item) => sum + (item ? Number(item.price_egp) || 0 : 0), 0);
+    return Object.values(selectedComponents).reduce(
+      (sum, item) => sum + (item ? Number(item.price_egp) || 0 : 0),
+      0
+    );
   }, [selectedComponents]);
 
   const averageBenchmark = useMemo(() => {
@@ -139,6 +137,45 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
     return Object.values(selectedComponents).filter(Boolean).length;
   }, [selectedComponents]);
 
+  const handleApplyPreset = (preset: PcBuilderReadyPreset) => {
+    setPlatformFilter(preset.platform);
+    setMemoryFilter(preset.memory);
+    const next: Record<SlotKey, Product | null> = {
+      cpu: null,
+      motherboard: null,
+      ram: null,
+      gpu: null,
+      storage: null,
+      psu: null,
+      case: null,
+      monitor: null,
+    };
+
+    for (const slot of PC_BUILDER_SLOTS) {
+      const targetSku = preset.slotSkus[slot.key];
+      let matched = targetSku
+        ? products.find((p) => p.sku.toUpperCase() === targetSku.toUpperCase()) || null
+        : null;
+      if (!matched && targetSku) {
+        const candidates = filterBuilderSlotProducts(
+          products,
+          slot.key,
+          preset.platform,
+          preset.memory
+        );
+        matched = candidates[0] || null;
+      }
+      next[slot.key] = matched;
+    }
+
+    setSelectedComponents(next);
+    setSuccessMsg(
+      lang === 'ar'
+        ? `تم تطبيق ${preset.name_ar} بنجاح — يمكنك تعديل أي قطعة بحرية.`
+        : `Applied "${preset.name_en}" — feel free to customize any part.`
+    );
+  };
+
   const handleClearBuild = () => {
     setSelectedComponents({
       cpu: null,
@@ -150,6 +187,8 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
       case: null,
       monitor: null,
     });
+    setPlatformFilter('all');
+    setMemoryFilter('all');
     setSuccessMsg('');
   };
 
@@ -158,7 +197,9 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
     if (itemsToAdd.length === 0) return;
 
     for (const item of itemsToAdd) {
-      onAddToCart(item, lang === 'ar' ? 'تجميعة PC Custom' : 'Custom PC Build');
+      if (item.in_stock) {
+        onAddToCart(item, lang === 'ar' ? 'تجميعة PC Custom' : 'Custom PC Build');
+      }
     }
 
     setSuccessMsg(
@@ -169,7 +210,7 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
     setTimeout(() => {
       onClose();
       onOpenCart();
-    }, 1200);
+    }, 1000);
   };
 
   if (!isOpen) return null;
@@ -181,7 +222,7 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
       aria-modal="true"
       aria-label="PC Builder"
     >
-      <div className="w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-5 sm:p-7 space-y-6">
+      <div className="w-full max-w-4xl max-h-[92vh] overflow-y-auto rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-5 sm:p-7 space-y-5">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-4">
           <div className="flex items-center gap-3">
@@ -194,8 +235,8 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 {lang === 'ar'
-                  ? 'اختر قطع الهاردوير المناسبة لتجميعة أحلامك واحسب التكلفة والأداء فوراً'
-                  : 'Select compatible hardware parts to build your dream rig with instant total and performance'}
+                  ? 'اختر مكونات الديسكتوب المتوافقة فقط (بدون لابتوب) أو ابدأ من تجميعة جاهزة مقترحة'
+                  : 'Select compatible desktop hardware parts only (laptops excluded) or load a ready preset'}
               </p>
             </div>
           </div>
@@ -209,19 +250,123 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
           </button>
         </div>
 
+        {/* Ready Presets (2 Realistic Ready Builds) */}
+        <div className="space-y-2">
+          <div className="flex items-center gap-1.5 text-xs font-extrabold text-[#162A45] dark:text-sky-300">
+            <Sparkles className="w-4 h-4 text-[#1CA3EC]" />
+            <span>{lang === 'ar' ? 'تجميعات جاهزة مقترحة بضغطة واحدة:' : 'Quick Ready Build Presets:'}</span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {READY_PC_BUILDER_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => handleApplyPreset(preset)}
+                className="text-start rounded-2xl border border-slate-200 dark:border-slate-700 bg-[#F4F7FA] dark:bg-slate-800/70 hover:border-[#1CA3EC] p-3.5 transition-all cursor-pointer group"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs sm:text-sm font-extrabold text-[#162A45] dark:text-white group-hover:text-[#0099E5]">
+                    {lang === 'ar' ? preset.name_ar : preset.name_en}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-md bg-[#1CA3EC]/15 text-[#0099E5] text-[10px] font-bold shrink-0">
+                    {preset.platform} · {preset.memory}
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
+                  {lang === 'ar' ? preset.subtitle_ar : preset.subtitle_en}
+                </p>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Platform & Memory Compatibility Filters */}
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-[#F4F7FA] dark:bg-slate-800/50 border border-slate-200/80 dark:border-slate-800 p-3">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="text-xs font-bold text-slate-600 dark:text-slate-300 me-1">
+              {lang === 'ar' ? 'المنصة:' : 'Platform:'}
+            </span>
+            {(['all', 'Intel', 'AMD'] as BuilderPlatformFilter[]).map((plat) => (
+              <button
+                key={plat}
+                type="button"
+                onClick={() => setPlatformFilter(plat)}
+                className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                  platformFilter === plat
+                    ? 'bg-[#162A45] text-white'
+                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                {plat === 'all' ? (lang === 'ar' ? 'الكل' : 'All') : plat}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="text-xs font-bold text-slate-600 dark:text-slate-300 me-1">
+              {lang === 'ar' ? 'نوع الرام:' : 'Memory:'}
+            </span>
+            {(['all', 'DDR3', 'DDR4', 'DDR5'] as BuilderMemoryFilter[]).map((mem) => (
+              <button
+                key={mem}
+                type="button"
+                onClick={() => setMemoryFilter(mem)}
+                className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+                  memoryFilter === mem
+                    ? 'bg-[#0099E5] text-white'
+                    : 'bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
+                }`}
+              >
+                {mem === 'all' ? (lang === 'ar' ? 'الكل' : 'All') : mem}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Compatibility Alert */}
+        {selectedCount >= 2 && (
+          <div
+            className={`rounded-2xl border p-3.5 text-xs font-bold flex items-start gap-2.5 ${
+              compatibility.compatible
+                ? 'bg-emerald-50 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-900 text-emerald-800 dark:text-emerald-300'
+                : 'bg-amber-50 dark:bg-amber-950/30 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-300'
+            }`}
+          >
+            {compatibility.compatible ? (
+              <>
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>
+                  {lang === 'ar'
+                    ? 'فحص التوافق: جميع القطع المختارة متوافقة معاً 100%.'
+                    : 'Compatibility Check: All selected parts are 100% compatible.'}
+                </span>
+              </>
+            ) : (
+              <>
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                <div className="space-y-1">
+                  {(lang === 'ar' ? compatibility.issuesAr : compatibility.issuesEn).map((msg, i) => (
+                    <div key={i}>{msg}</div>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
         {successMsg && (
-          <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 p-4 text-xs sm:text-sm font-bold text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
+          <div className="rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 p-3.5 text-xs sm:text-sm font-bold text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
             <Check className="w-5 h-5 shrink-0" />
             <span>{successMsg}</span>
           </div>
         )}
 
-        {/* Build Stats Bar (Sigma Navy & Sky Gradient) */}
+        {/* Build Stats Bar */}
         <div className="rounded-2xl bg-gradient-to-r from-[#162A45] via-[#1D3557] to-[#0099E5] text-white p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4 shadow-md">
           <div className="flex items-center gap-4">
             <div>
               <div className="text-[11px] font-bold text-sky-200 uppercase">
-                {lang === 'ar' ? 'القطع المتاحة / المختارة' : 'Selected Parts'}
+                {lang === 'ar' ? 'القطع المختارة' : 'Selected Parts'}
               </div>
               <div className="text-lg sm:text-xl font-extrabold font-mono-num">
                 {selectedCount} / {PC_BUILDER_SLOTS.length}
@@ -255,6 +400,12 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
           {PC_BUILDER_SLOTS.map((slot) => {
             const selected = selectedComponents[slot.key];
             const SlotIcon = slot.icon;
+            const slotCompatibleCount = filterBuilderSlotProducts(
+              products,
+              slot.key,
+              platformFilter,
+              memoryFilter
+            ).length;
             return (
               <div
                 key={slot.key}
@@ -264,16 +415,17 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
                     : 'border-slate-200 dark:border-slate-800 bg-[#F4F7FA] dark:bg-slate-900/50'
                 }`}
               >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2.5">
-                    <div className="w-8 h-8 rounded-xl bg-[#EEF6FC] dark:bg-sky-950 text-[#0099E5] dark:text-[#38bdf8] flex items-center justify-center">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="w-8 h-8 rounded-xl bg-[#EEF6FC] dark:bg-sky-950 text-[#0099E5] dark:text-[#38bdf8] flex items-center justify-center shrink-0">
                       <SlotIcon className="w-4 h-4" />
                     </div>
-                    <div>
-                      <div className="text-xs font-bold text-slate-500 dark:text-slate-400 uppercase">
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold text-slate-500 dark:text-slate-400">
                         {lang === 'ar' ? slot.titleAr : slot.titleEn}
+                        <span className="ms-1.5 text-[10px] text-[#0099E5]">({slotCompatibleCount})</span>
                       </div>
-                      <div className="text-sm font-extrabold text-[#162A45] dark:text-white">
+                      <div className="text-sm font-extrabold text-[#162A45] dark:text-white truncate">
                         {selected
                           ? lang === 'ar'
                             ? selected.name_ar || selected.name_en
@@ -291,7 +443,7 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
                       onClick={() =>
                         setSelectedComponents((prev) => ({ ...prev, [slot.key]: null }))
                       }
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer shrink-0"
                       title={lang === 'ar' ? 'إزالة القطعة' : 'Remove part'}
                     >
                       <Trash2 className="w-4 h-4" />
@@ -371,7 +523,9 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
           <div className="w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-5 space-y-4">
             <div className="flex items-center justify-between">
               <h3 className="text-base font-extrabold text-[#162A45] dark:text-white">
-                {lang === 'ar' ? 'اختر القطعة المناسبة' : 'Select Component'}
+                {lang === 'ar'
+                  ? `اختر ${PC_BUILDER_SLOTS.find((s) => s.key === activeSlot)?.titleAr || 'القطعة'}`
+                  : `Select ${PC_BUILDER_SLOTS.find((s) => s.key === activeSlot)?.titleEn || 'Component'}`}
               </h3>
               <button
                 type="button"
@@ -395,45 +549,83 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
 
             <div className="space-y-2 max-h-[50vh] overflow-y-auto">
               {availableProductsForSlot.length === 0 ? (
-                <div className="text-center py-8 text-slate-500 text-xs">
-                  {lang === 'ar'
-                    ? 'لا توجد منتجات متطابقة في هذه الفئة حالياً.'
-                    : 'No matching products found in this category.'}
+                <div className="text-center py-8 text-slate-500 text-xs space-y-2">
+                  <p>
+                    {lang === 'ar'
+                      ? 'لا توجد قطع متطابقة مع الفلتر المحدد حالياً.'
+                      : 'No matching desktop components for the current platform/RAM filter.'}
+                  </p>
+                  {(platformFilter !== 'all' || memoryFilter !== 'all') && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPlatformFilter('all');
+                        setMemoryFilter('all');
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-[#1CA3EC] text-white font-bold text-xs cursor-pointer"
+                    >
+                      {lang === 'ar' ? 'عرض كل المنصات والرامات' : 'Reset Platform & RAM Filters'}
+                    </button>
+                  )}
                 </div>
               ) : (
-                availableProductsForSlot.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedComponents((prev) => ({ ...prev, [activeSlot]: p }));
-                      setActiveSlot(null);
-                    }}
-                    className="w-full text-start p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-[#1CA3EC] hover:bg-[#EEF6FC]/50 dark:hover:bg-sky-950/30 transition-all flex items-center justify-between gap-3 cursor-pointer"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="w-12 h-12 rounded-lg bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 p-1 flex items-center justify-center shrink-0">
-                        <BuilderThumb imageUrl={p.image_url} alt={p.name_en} />
-                      </div>
-                      <div>
-                        <div className="text-xs font-extrabold text-slate-900 dark:text-white line-clamp-1">
-                          {lang === 'ar' ? p.name_ar || p.name_en : p.name_en}
+                availableProductsForSlot.map((p) => {
+                  const pPlat = extractPlatformType(p);
+                  const pMem = extractMemoryType(p);
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedComponents((prev) => ({ ...prev, [activeSlot]: p }));
+                        setActiveSlot(null);
+                      }}
+                      className="w-full text-start p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-950 hover:border-[#1CA3EC] hover:bg-[#EEF6FC]/50 dark:hover:bg-sky-950/30 transition-all flex items-center justify-between gap-3 cursor-pointer"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-12 h-12 rounded-lg bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 p-1 flex items-center justify-center shrink-0">
+                          <BuilderThumb imageUrl={p.image_url} alt={p.name_en} />
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1">
-                          {p.brand} · {p.condition}
+                        <div className="min-w-0">
+                          <div className="text-xs font-extrabold text-slate-900 dark:text-white line-clamp-1">
+                            {lang === 'ar' ? p.name_ar || p.name_en : p.name_en}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5 flex-wrap mt-0.5">
+                            <span>{p.brand}</span>
+                            {pPlat !== 'Any' && (
+                              <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-[10px] font-bold">
+                                {pPlat}
+                              </span>
+                            )}
+                            {pMem !== 'Any' && (
+                              <span className="px-1.5 py-0.5 rounded bg-sky-50 dark:bg-sky-950/50 text-[#0099E5] text-[10px] font-bold">
+                                {pMem}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                    <div className="text-end shrink-0">
-                      <div className="text-xs font-extrabold font-mono-num text-[#0099E5] dark:text-[#38bdf8]">
-                        {formatEgpPrice(p.price_egp)}
+                      <div className="text-end shrink-0">
+                        <div className="text-xs font-extrabold font-mono-num text-[#0099E5] dark:text-[#38bdf8]">
+                          {formatEgpPrice(p.price_egp)}
+                        </div>
+                        <div
+                          className={`text-[10px] font-bold ${
+                            p.in_stock ? 'text-emerald-600' : 'text-rose-500'
+                          }`}
+                        >
+                          {p.in_stock
+                            ? lang === 'ar'
+                              ? 'متوفر'
+                              : 'In Stock'
+                            : lang === 'ar'
+                              ? 'غير متوفر'
+                              : 'Out of Stock'}
+                        </div>
                       </div>
-                      <div className="text-[10px] text-emerald-600 font-bold">
-                        {p.in_stock ? (lang === 'ar' ? 'متوفر' : 'In Stock') : (lang === 'ar' ? 'غير متوفر' : 'Out of Stock')}
-                      </div>
-                    </div>
-                  </button>
-                ))
+                    </button>
+                  );
+                })
               )}
             </div>
           </div>
@@ -442,4 +634,3 @@ export const PCBuilderModal: React.FC<PCBuilderModalProps> = ({
     </div>
   );
 };
-

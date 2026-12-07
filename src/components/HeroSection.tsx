@@ -1,13 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, Cpu, Layers } from 'lucide-react';
 import { CATEGORIES, TEXT, type Lang } from '../i18n/translations.ts';
+import type { CategoryRecord, SiteSettings } from '../lib/api.ts';
 import { formatEgpPrice, type Product, type ProductCategory } from '../shared/catalogLogic.ts';
+import { DEFAULT_SITE_SETTINGS } from '../shared/siteConfig.ts';
 
 interface HeroSectionProps {
   lang: Lang;
   onSelectCategory: (cat: ProductCategory | 'all') => void;
   products?: Product[];
   onOpenPCBuilder?: (tier?: 'entry' | 'mid' | 'pro') => void;
+  siteSettings?: SiteSettings;
+  dynamicCategories?: CategoryRecord[];
 }
 
 const HERO_SLIDES = [
@@ -104,11 +108,36 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
   onSelectCategory,
   products = [],
   onOpenPCBuilder,
+  siteSettings = DEFAULT_SITE_SETTINGS,
+  dynamicCategories = [],
 }) => {
   const t = TEXT[lang];
   const [slideIdx, setSlideIdx] = useState(0);
   const categoryScrollRef = useRef<HTMLDivElement | null>(null);
   const buildsScrollRef = useRef<HTMLDivElement | null>(null);
+
+  const pcBuilderEnabled = siteSettings.pc_builder_enabled !== false;
+  const isSectionVisible = (kind: string) => {
+    const found = (siteSettings.home_sections || []).find((s) => s.kind === kind);
+    return found ? found.visible !== false : true;
+  };
+
+  const categoryItems =
+    dynamicCategories.length > 0
+      ? dynamicCategories.filter((c) => c.is_active !== false)
+      : CATEGORIES.map((c, idx) => ({
+          id: idx + 1,
+          slug: c.id,
+          route_path: `/category/${c.id}`,
+          name_ar: c.labelAr,
+          name_en: c.labelEn,
+          image_url: c.image,
+          filter_category: c.id,
+          filter_keywords: '',
+          show_in_nav: true,
+          is_active: true,
+          sort_order: idx + 1,
+        }));
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -179,7 +208,8 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
 
   return (
     <section className="max-w-7xl mx-auto px-3 sm:px-6 pt-1 pb-6 space-y-8 sm:space-y-10">
-      {/* 1. Hero Promo Slider (Sigma rounded-2xl style with circular < > arrows) */}
+      {/* 1. Hero Promo Slider */}
+      {isSectionVisible('hero_slider') && (
       <div
         className={`relative rounded-2xl sm:rounded-3xl overflow-hidden bg-gradient-to-br ${currentSlide.gradient} text-white shadow-lg`}
       >
@@ -205,7 +235,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
               >
                 {lang === 'ar' ? currentSlide.badgeAr : currentSlide.badgeEn}
               </button>
-              {onOpenPCBuilder && (
+              {onOpenPCBuilder && pcBuilderEnabled && (
                 <button
                   type="button"
                   onClick={() => onOpenPCBuilder()}
@@ -262,8 +292,10 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
           ))}
         </div>
       </div>
+      )}
 
       {/* 2. Category & Brand Highlight 2x2 / 4-Column Visual Promo Cards */}
+      {isSectionVisible('promo_cards') && (
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4">
         <button
           type="button"
@@ -353,8 +385,10 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
           </div>
         </button>
       </div>
+      )}
 
       {/* 3. Horizontal Shop by Category Carousel */}
+      {isSectionVisible('categories_carousel') && (
       <div className="relative">
         <div className="flex items-end justify-between gap-4 mb-4">
           <div>
@@ -384,31 +418,32 @@ export const HeroSection: React.FC<HeroSectionProps> = ({
         </div>
 
         <div ref={categoryScrollRef} className="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth py-1.5">
-          {CATEGORIES.map((cat) => (
+          {categoryItems.map((cat) => (
             <button
-              key={cat.id}
+              key={cat.slug}
               type="button"
-              onClick={() => onSelectCategory(cat.id)}
+              onClick={() => onSelectCategory(cat.slug)}
               className="group shrink-0 w-44 sm:w-48 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 border-b-4 border-b-[#1CA3EC] p-3.5 shadow-xs hover:shadow-md hover:-translate-y-0.5 transition-all text-center cursor-pointer"
             >
               <div className="aspect-[4/3] rounded-xl bg-white overflow-hidden flex items-center justify-center p-2 mb-2.5">
                 <img
-                  src={cat.image}
-                  alt={lang === 'ar' ? cat.labelAr : cat.labelEn}
+                  src={cat.image_url || '/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg'}
+                  alt={lang === 'ar' ? cat.name_ar : cat.name_en}
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-contain group-hover:scale-105 transition-transform duration-200"
                 />
               </div>
               <span className="block text-sm font-extrabold text-[#0099E5] dark:text-[#38bdf8] whitespace-nowrap truncate">
-                {lang === 'ar' ? cat.labelAr : cat.labelEn}
+                {lang === 'ar' ? cat.name_ar : cat.name_en}
               </span>
             </button>
           ))}
         </div>
       </div>
+      )}
 
-      {/* 4. "BUILD YOUR PC" Curved Sky-Blue Section (Exact Sigma Inverted-Tab Cutout) */}
-      {onOpenPCBuilder && (
+      {/* 4. "BUILD YOUR PC" Curved Sky-Blue Section */}
+      {onOpenPCBuilder && pcBuilderEnabled && isSectionVisible('pc_builder_section') && (
         <div className="rounded-[28px] bg-gradient-to-b from-[#25AAF0] via-[#1CA3EC] to-[#0099E5] pb-6 shadow-md overflow-hidden">
           <InvertedSectionHeader
             title={t.buildYourPc}

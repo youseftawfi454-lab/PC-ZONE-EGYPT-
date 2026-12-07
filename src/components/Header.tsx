@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Bell,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -19,13 +20,20 @@ import {
   X,
 } from 'lucide-react';
 import { CATEGORIES, TEXT, type Lang } from '../i18n/translations.ts';
-import type { ApiUser } from '../lib/api.ts';
+import type {
+  ApiUser,
+  CategoryRecord,
+  SiteSettings,
+  StorePageRecord,
+  WebNotificationRecord,
+} from '../lib/api.ts';
 import {
   DRAWER_CATEGORIES,
   type DrawerFilterSelection,
   type ProductCategory,
 } from '../shared/catalogLogic.ts';
-import { AddToHomeScreenNote } from './PWAInstallButton.tsx';
+import { DEFAULT_SITE_SETTINGS } from '../shared/siteConfig.ts';
+import { AddToHomeScreenNote, PWAInstallButton } from './PWAInstallButton.tsx';
 
 interface HeaderProps {
   lang: Lang;
@@ -47,12 +55,21 @@ interface HeaderProps {
   user: ApiUser | null;
   onOpenAuth: () => void;
   onNavigateAccount?: () => void;
-  activeView: 'store' | 'admin' | 'product' | 'account';
+  activeView: 'store' | 'admin' | 'product' | 'account' | 'page';
   onNavigateView: (view: 'store' | 'admin' | 'account') => void;
   categoryCounts: Record<string, number>;
   onOpenPCBuilder: () => void;
   inStockOnly?: boolean;
   onToggleInStockOnly?: () => void;
+  siteSettings?: SiteSettings;
+  dynamicCategories?: CategoryRecord[];
+  dynamicPages?: Array<Pick<StorePageRecord, 'id' | 'slug' | 'title_ar' | 'title_en' | 'show_in_footer'>>;
+  onNavigatePage?: (slug: string) => void;
+  notifications?: WebNotificationRecord[];
+  unreadNotifCount?: number;
+  pushPermission?: NotificationPermission;
+  onEnableNotifications?: () => void;
+  onMarkNotifsRead?: () => void;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -81,6 +98,14 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenPCBuilder,
   inStockOnly = false,
   onToggleInStockOnly,
+  siteSettings = DEFAULT_SITE_SETTINGS,
+  dynamicCategories = [],
+  onNavigatePage,
+  notifications = [],
+  unreadNotifCount = 0,
+  pushPermission = 'default',
+  onEnableNotifications,
+  onMarkNotifsRead,
 }) => {
   const t = TEXT[lang];
   const [menuOpen, setMenuOpen] = useState(false);
@@ -88,6 +113,41 @@ export const Header: React.FC<HeaderProps> = ({
   const [expandedCats, setExpandedCats] = useState<Record<string, boolean>>({});
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [searchExpanded, setSearchExpanded] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+
+  const pcBuilderEnabled = siteSettings.pc_builder_enabled !== false;
+  const storeDisplayName =
+    lang === 'ar'
+      ? siteSettings.store_name_ar || 'PC Zone Store'
+      : siteSettings.store_name_en || 'PC Zone Store';
+  const desktopLogo = darkMode
+    ? siteSettings.logo_desktop_dark || siteSettings.logo_desktop_light
+    : siteSettings.logo_desktop_light || siteSettings.logo_desktop_dark;
+  const mobileLogo = darkMode
+    ? siteSettings.logo_mobile_dark || siteSettings.logo_mobile_light || desktopLogo
+    : siteSettings.logo_mobile_light || siteSettings.logo_mobile_dark || desktopLogo;
+
+  const mergedCategoriesList =
+    dynamicCategories.length > 0
+      ? dynamicCategories.filter((c) => c.is_active !== false)
+      : CATEGORIES.map((c, idx) => ({
+          id: idx + 1,
+          slug: c.id,
+          route_path: `/category/${c.id}`,
+          name_ar: c.labelAr,
+          name_en: c.labelEn,
+          image_url: c.image,
+          filter_category: c.id,
+          filter_keywords: '',
+          show_in_nav: true,
+          is_active: true,
+          sort_order: idx + 1,
+        }));
+
+  const navItems = (siteSettings.nav_items || [])
+    .filter((item) => item.visible !== false)
+    .filter((item) => (item.type === 'pc_builder' ? pcBuilderEnabled : true))
+    .sort((a, b) => a.sort_order - b.sort_order);
 
   const handleSelectCat = (cat: ProductCategory | 'all') => {
     onSelectDrawerFilter?.(null);
@@ -168,8 +228,12 @@ export const Header: React.FC<HeaderProps> = ({
               </a>
             </div>
 
-            {/* End: Stores, Account, Language, Dark Mode */}
-            <div className="flex items-center gap-2.5 sm:gap-4 shrink-0">
+            {/* End: PWA Install, Stores, Account, Notifications, Language, Dark Mode */}
+            <div className="flex items-center gap-2 sm:gap-3.5 shrink-0">
+              <div className="hidden sm:block">
+                <PWAInstallButton lang={lang} compact />
+              </div>
+
               <button
                 type="button"
                 onClick={scrollToFooterStores}
@@ -198,6 +262,66 @@ export const Header: React.FC<HeaderProps> = ({
                   {user ? user.name.split(' ')[0] : t.login}
                 </span>
               </button>
+
+              {onEnableNotifications && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNotifOpen((v) => !v);
+                      if (!notifOpen && unreadNotifCount > 0) {
+                        onMarkNotifsRead?.();
+                      }
+                    }}
+                    aria-label={lang === 'ar' ? 'الإشعارات' : 'Notifications'}
+                    className="relative w-6 h-6 rounded-full bg-white/15 hover:bg-white/25 text-white flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <Bell className="w-3.5 h-3.5" />
+                    {unreadNotifCount > 0 && (
+                      <span className="absolute -top-1 -end-1 min-w-[14px] h-[14px] px-0.5 rounded-full bg-rose-500 text-[9px] font-extrabold text-white flex items-center justify-center">
+                        {unreadNotifCount}
+                      </span>
+                    )}
+                  </button>
+
+                  {notifOpen && (
+                    <div className="absolute end-0 top-full mt-2 w-72 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100 shadow-2xl p-3 z-50 space-y-2.5">
+                      <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
+                        <span className="text-xs font-extrabold">
+                          {lang === 'ar' ? 'إشعارات المتجر والطلبات' : 'Store & Order Alerts'}
+                        </span>
+                        {pushPermission !== 'granted' && (
+                          <button
+                            type="button"
+                            onClick={onEnableNotifications}
+                            className="px-2 py-1 rounded-lg bg-[#1CA3EC] text-white text-[10px] font-bold cursor-pointer"
+                          >
+                            {lang === 'ar' ? 'تفعيل الإشعارات' : 'Enable Push'}
+                          </button>
+                        )}
+                      </div>
+                      {notifications.length === 0 ? (
+                        <p className="text-[11px] text-slate-500 py-3 text-center">
+                          {lang === 'ar' ? 'لا توجد إشعارات جديدة حالياً.' : 'No notifications yet.'}
+                        </p>
+                      ) : (
+                        <div className="max-h-56 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                          {notifications.slice(0, 8).map((n) => (
+                            <div key={n.id} className="py-2 text-[11px] space-y-0.5">
+                              <div className="font-bold text-slate-900 dark:text-white">
+                                {lang === 'ar' ? n.title_ar : n.title_en || n.title_ar}
+                              </div>
+                              <div className="text-slate-500 dark:text-slate-400">
+                                {lang === 'ar' ? n.body_ar : n.body_en || n.body_ar}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <span className="text-white/25">|</span>
 
@@ -249,7 +373,7 @@ export const Header: React.FC<HeaderProps> = ({
               </button>
             </div>
 
-            {/* Center: PC Zone Store Logo */}
+            {/* Center: Dynamic Store Logo (Desktop / Mobile + Light / Dark) */}
             <button
               type="button"
               onClick={() => {
@@ -259,38 +383,69 @@ export const Header: React.FC<HeaderProps> = ({
               }}
               className="flex items-center justify-center gap-2.5 text-center whitespace-nowrap shrink-0 cursor-pointer group"
             >
-              <span className="inline-flex items-center justify-center w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-gradient-to-br from-[#1CA3EC] to-[#162A45] text-white shadow-sm ring-2 ring-sky-100 dark:ring-sky-900 shrink-0 group-hover:scale-105 transition-transform">
-                <svg className="w-5 h-5 sm:w-6 sm:h-6" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-                  <path
-                    d="M7 9.5C7 8.12 8.12 7 9.5 7H22.5C23.88 7 25 8.12 25 9.5V19.5C25 20.88 23.88 22 22.5 22H9.5C8.12 22 7 20.88 7 19.5V9.5Z"
-                    stroke="currentColor"
-                    strokeWidth="2.2"
-                  />
-                  <path
-                    d="M11.5 17V11.5H14.5C15.8 11.5 16.6 12.2 16.6 13.3C16.6 14.4 15.8 15.1 14.5 15.1H11.5"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  <path
-                    d="M17.5 12H21.2L17.5 17H21.2"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  <path d="M12 25.5H20" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
-                </svg>
-              </span>
-              <div className="flex flex-col items-start leading-none">
-                <span className="text-lg sm:text-2xl font-extrabold tracking-tight text-[#162A45] dark:text-white">
-                  PC <span className="text-[#0099E5]">Zone</span> Store
-                </span>
-                <span className="hidden sm:block text-[10px] font-bold tracking-wider uppercase text-slate-500 dark:text-slate-400 mt-0.5">
-                  {t.brandSub}
-                </span>
-              </div>
+              {desktopLogo || mobileLogo ? (
+                <>
+                  {mobileLogo && (
+                    <img
+                      src={mobileLogo}
+                      alt={storeDisplayName}
+                      className="sm:hidden h-9 max-w-[150px] object-contain"
+                      referrerPolicy="no-referrer"
+                    />
+                  )}
+                  {desktopLogo && (
+                    <img
+                      src={desktopLogo}
+                      alt={storeDisplayName}
+                      className="hidden sm:block h-11 max-w-[210px] object-contain"
+                      referrerPolicy="no-referrer"
+                    />
+                  )}
+                </>
+              ) : (
+                <>
+                  <span className="inline-flex items-center justify-center w-9 h-9 sm:w-11 sm:h-11 rounded-full bg-gradient-to-br from-[#1CA3EC] to-[#162A45] text-white shadow-sm ring-2 ring-sky-100 dark:ring-sky-900 shrink-0 group-hover:scale-105 transition-transform">
+                    <svg className="w-5 h-5 sm:w-6 sm:h-6" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+                      <path
+                        d="M7 9.5C7 8.12 8.12 7 9.5 7H22.5C23.88 7 25 8.12 25 9.5V19.5C25 20.88 23.88 22 22.5 22H9.5C8.12 22 7 20.88 7 19.5V9.5Z"
+                        stroke="currentColor"
+                        strokeWidth="2.2"
+                      />
+                      <path
+                        d="M11.5 17V11.5H14.5C15.8 11.5 16.6 12.2 16.6 13.3C16.6 14.4 15.8 15.1 14.5 15.1H11.5"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <path
+                        d="M17.5 12H21.2L17.5 17H21.2"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                      <path d="M12 25.5H20" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" />
+                    </svg>
+                  </span>
+                  <div className="flex flex-col items-start leading-none">
+                    <span className="text-lg sm:text-2xl font-extrabold tracking-tight text-[#162A45] dark:text-white">
+                      {storeDisplayName === 'PC Zone Store' ? (
+                        <>
+                          PC <span className="text-[#0099E5]">Zone</span> Store
+                        </>
+                      ) : (
+                        storeDisplayName
+                      )}
+                    </span>
+                    <span className="hidden sm:block text-[10px] font-bold tracking-wider uppercase text-slate-500 dark:text-slate-400 mt-0.5">
+                      {lang === 'ar'
+                        ? siteSettings.tagline_ar || t.brandSub
+                        : siteSettings.tagline_en || t.brandSub}
+                    </span>
+                  </div>
+                </>
+              )}
             </button>
 
             {/* End: Wishlist + Search Button + Cart Icon with Badge */}
@@ -378,91 +533,53 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </div>
 
-        {/* Tier 3: Quick Links Sub-Navbar (Dark Navy #1D3557) */}
-        <div className="bg-[#1D3557] text-white border-b border-[#14253e]">
+        {/* Tier 3: Dynamic Quick Links Sub-Navbar (Dark Navy) */}
+        <div
+          style={{ backgroundColor: siteSettings.secondary_color || '#1D3557' }}
+          className="text-white border-b border-[#14253e]"
+        >
           <div className="max-w-7xl mx-auto px-3 sm:px-6 flex items-center justify-between gap-2 relative">
             <nav
               aria-label={lang === 'ar' ? 'روابط الفئات السريعة' : 'Quick navigation'}
               className="flex items-center gap-1 sm:gap-2 overflow-x-auto no-scrollbar py-2 text-xs sm:text-sm font-semibold"
             >
-              <button
-                type="button"
-                onClick={onOpenPCBuilder}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-white hover:text-[#1CA3EC] transition-colors whitespace-nowrap shrink-0 cursor-pointer font-bold"
-              >
-                <Cpu className="w-3.5 h-3.5 text-[#1CA3EC]" />
-                <span>{lang === 'ar' ? 'صانع التجميعات' : 'Build Your PC'}</span>
-              </button>
-
-              <span className="text-white/25 select-none">|</span>
-
-              <button
-                type="button"
-                onClick={() => handleSelectCat('desktops')}
-                className={`px-2.5 py-1 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  selectedCategory === 'desktops'
-                    ? 'bg-white/15 text-[#1CA3EC]'
-                    : 'text-slate-100 hover:text-[#1CA3EC]'
-                }`}
-              >
-                {lang === 'ar' ? 'التجميعات الجاهزة' : 'PC Bundles'}
-              </button>
-
-              <span className="text-white/25 select-none">|</span>
-
-              <button
-                type="button"
-                onClick={() => handleSelectCat('laptops')}
-                className={`px-2.5 py-1 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  selectedCategory === 'laptops'
-                    ? 'bg-white/15 text-[#1CA3EC]'
-                    : 'text-slate-100 hover:text-[#1CA3EC]'
-                }`}
-              >
-                {lang === 'ar' ? 'اللابتوب' : 'Laptops'}
-              </button>
-
-              <span className="text-white/25 select-none">|</span>
-
-              <button
-                type="button"
-                onClick={() => handleSelectCat('hardware')}
-                className={`px-2.5 py-1 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  selectedCategory === 'hardware'
-                    ? 'bg-white/15 text-[#1CA3EC]'
-                    : 'text-slate-100 hover:text-[#1CA3EC]'
-                }`}
-              >
-                {lang === 'ar' ? 'مكونات الهاردوير' : 'Hardware Components'}
-              </button>
-
-              <span className="text-white/25 select-none">|</span>
-
-              <button
-                type="button"
-                onClick={() => handleSelectCat('monitors')}
-                className={`px-2.5 py-1 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  selectedCategory === 'monitors'
-                    ? 'bg-white/15 text-[#1CA3EC]'
-                    : 'text-slate-100 hover:text-[#1CA3EC]'
-                }`}
-              >
-                {lang === 'ar' ? 'الشاشات' : 'Monitors'}
-              </button>
-
-              <span className="text-white/25 select-none">|</span>
-
-              <button
-                type="button"
-                onClick={() => handleSelectCat('accessories')}
-                className={`px-2.5 py-1 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  selectedCategory === 'accessories'
-                    ? 'bg-white/15 text-[#1CA3EC]'
-                    : 'text-slate-100 hover:text-[#1CA3EC]'
-                }`}
-              >
-                {lang === 'ar' ? 'الإكسسوارات' : 'Accessories'}
-              </button>
+              {navItems.map((item, idx) => (
+                <React.Fragment key={item.id}>
+                  {idx > 0 && <span className="text-white/25 select-none">|</span>}
+                  {item.type === 'pc_builder' ? (
+                    <button
+                      type="button"
+                      onClick={onOpenPCBuilder}
+                      className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-white hover:text-[#1CA3EC] transition-colors whitespace-nowrap shrink-0 cursor-pointer font-bold"
+                    >
+                      <Cpu className="w-3.5 h-3.5 text-[#1CA3EC]" />
+                      <span>{lang === 'ar' ? item.label_ar : item.label_en}</span>
+                    </button>
+                  ) : item.type === 'page' ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onNavigatePage?.(item.target);
+                      }}
+                      className="px-2.5 py-1 rounded-lg text-slate-100 hover:text-[#1CA3EC] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      {lang === 'ar' ? item.label_ar : item.label_en}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleSelectCat(item.type === 'all_products' ? 'all' : item.target)}
+                      className={`px-2.5 py-1 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                        selectedCategory === item.target
+                          ? 'bg-white/15 text-[#1CA3EC]'
+                          : 'text-slate-100 hover:text-[#1CA3EC]'
+                      }`}
+                    >
+                      {lang === 'ar' ? item.label_ar : item.label_en}
+                    </button>
+                  )}
+                </React.Fragment>
+              ))}
             </nav>
 
             <button
@@ -477,19 +594,21 @@ export const Header: React.FC<HeaderProps> = ({
 
             {categoriesOpen && (
               <div className="absolute inset-x-3 sm:inset-x-6 top-full mt-1 z-40 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-3 grid grid-cols-2 sm:grid-cols-4 gap-2 text-slate-900 dark:text-slate-100">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCategoriesOpen(false);
-                    onOpenPCBuilder();
-                  }}
-                  className="flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-bold bg-[#EEF6FC] dark:bg-sky-950/60 text-[#162A45] dark:text-sky-300 hover:bg-[#1CA3EC] hover:text-white transition-colors cursor-pointer"
-                >
-                  <span className="flex items-center gap-1.5">
-                    <Cpu className="w-4 h-4" />
-                    {lang === 'ar' ? 'صانع التجميعات' : 'PC Builder'}
-                  </span>
-                </button>
+                {pcBuilderEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCategoriesOpen(false);
+                      onOpenPCBuilder();
+                    }}
+                    className="flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-bold bg-[#EEF6FC] dark:bg-sky-950/60 text-[#162A45] dark:text-sky-300 hover:bg-[#1CA3EC] hover:text-white transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <Cpu className="w-4 h-4" />
+                      {lang === 'ar' ? 'صانع التجميعات' : 'PC Builder'}
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => handleSelectCat('all')}
@@ -504,19 +623,21 @@ export const Header: React.FC<HeaderProps> = ({
                     {Object.values(categoryCounts).reduce((a, b) => a + b, 0)}
                   </span>
                 </button>
-                {CATEGORIES.map((cat) => (
+                {mergedCategoriesList.map((cat) => (
                   <button
-                    key={cat.id}
+                    key={cat.slug}
                     type="button"
-                    onClick={() => handleSelectCat(cat.id)}
+                    onClick={() => handleSelectCat(cat.slug)}
                     className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors cursor-pointer ${
-                      selectedCategory === cat.id
+                      selectedCategory === cat.slug
                         ? 'bg-[#162A45] text-white'
                         : 'hover:bg-slate-100 dark:hover:bg-slate-800'
                     }`}
                   >
-                    <span>{lang === 'ar' ? cat.labelAr : cat.labelEn}</span>
-                    <span className="text-xs opacity-75 tabular-nums">{categoryCounts[cat.id] || 0}</span>
+                    <span>{lang === 'ar' ? cat.name_ar : cat.name_en}</span>
+                    <span className="text-xs opacity-75 tabular-nums">
+                      {categoryCounts[cat.slug] ?? categoryCounts[cat.filter_category] ?? ''}
+                    </span>
                   </button>
                 ))}
               </div>
@@ -602,25 +723,26 @@ export const Header: React.FC<HeaderProps> = ({
                 aria-label={lang === 'ar' ? 'فئات المتجر' : 'Store categories'}
                 className="flex-1 overflow-y-auto divide-y divide-white/10"
               >
-                {/* #1 First Item in Categories: PC Builder / صانع التجميعات */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    onOpenPCBuilder();
-                    setMenuOpen(false);
-                  }}
-                  className="w-full flex items-center justify-between px-5 py-3.5 text-sm font-extrabold text-white bg-[#1D3557] hover:bg-[#1CA3EC]/25 transition-colors cursor-pointer"
-                >
-                  <span className="flex items-center gap-2.5">
-                    <Cpu className="w-4 h-4 text-[#1CA3EC] shrink-0" />
-                    <span>{lang === 'ar' ? 'صانع التجميعات (PC Builder)' : 'PC Builder'}</span>
-                  </span>
-                  {lang === 'ar' ? (
-                    <ChevronLeft className="w-4 h-4 text-sky-200" />
-                  ) : (
-                    <ChevronRight className="w-4 h-4 text-sky-200" />
-                  )}
-                </button>
+                {pcBuilderEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenPCBuilder();
+                      setMenuOpen(false);
+                    }}
+                    className="w-full flex items-center justify-between px-5 py-3.5 text-sm font-extrabold text-white bg-[#1D3557] hover:bg-[#1CA3EC]/25 transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Cpu className="w-4 h-4 text-[#1CA3EC] shrink-0" />
+                      <span>{lang === 'ar' ? 'صانع التجميعات (PC Builder)' : 'PC Builder'}</span>
+                    </span>
+                    {lang === 'ar' ? (
+                      <ChevronLeft className="w-4 h-4 text-sky-200" />
+                    ) : (
+                      <ChevronRight className="w-4 h-4 text-sky-200" />
+                    )}
+                  </button>
+                )}
 
                 {DRAWER_CATEGORIES.map((cat) => {
                   const hasChildren = Boolean(cat.children && cat.children.length > 0);
@@ -708,17 +830,19 @@ export const Header: React.FC<HeaderProps> = ({
                   <Home className="w-4 h-4 text-[#1CA3EC]" />
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    onOpenPCBuilder();
-                    setMenuOpen(false);
-                  }}
-                  className="w-full flex items-center justify-between px-5 py-3.5 text-sm font-semibold text-white hover:bg-white/10 cursor-pointer"
-                >
-                  <span>{lang === 'ar' ? 'صانع التجميعات' : 'PC Builder'}</span>
-                  <Cpu className="w-4 h-4 text-[#1CA3EC]" />
-                </button>
+                {pcBuilderEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenPCBuilder();
+                      setMenuOpen(false);
+                    }}
+                    className="w-full flex items-center justify-between px-5 py-3.5 text-sm font-semibold text-white hover:bg-white/10 cursor-pointer"
+                  >
+                    <span>{lang === 'ar' ? 'صانع التجميعات' : 'PC Builder'}</span>
+                    <Cpu className="w-4 h-4 text-[#1CA3EC]" />
+                  </button>
+                )}
 
                 <button
                   type="button"

@@ -38,6 +38,16 @@ import {
   normalizePermissions,
 } from '../shared/permissions.ts';
 
+import {
+  DEFAULT_SITE_SETTINGS,
+  normalizeBrandSlug,
+  normalizeCategorySlug,
+  normalizePageSlug,
+  type PageBlock,
+  type SiteSettings,
+} from '../shared/siteConfig.ts';
+import { createAndDispatchNotification, getOrCreateVapidKeys } from './push.ts';
+
 const VALID_TIERS = new Set<PerformanceTier>(['Entry', 'Mid-Range', 'High-End', 'Flagship']);
 
 function clampBenchScore(val: unknown): number | null {
@@ -55,6 +65,7 @@ const VALID_CATEGORIES = new Set([
   'monitors',
   'hardware',
   'accessories',
+  'vga',
 ]);
 
 const VALID_ORDER_STATUSES = new Set<OrderStatus>([
@@ -64,6 +75,199 @@ const VALID_ORDER_STATUSES = new Set<OrderStatus>([
   'delivered',
   'cancelled',
 ]);
+
+function requireAnyPermission(...permissions: Array<'manage_products' | 'manage_settings' | 'manage_orders' | 'manage_chat' | 'view_customers' | 'manage_payments' | 'manage_staff'>): express.RequestHandler {
+  return async (req: AuthenticatedRequest, res, next) => {
+    if (!req.authUser) {
+      res.status(401).json({ error: 'Authentication required' });
+      return;
+    }
+    try {
+      const pool = getPool();
+      const result = await pool.query<{
+        role: UserRole;
+        is_active: boolean;
+        permissions: string;
+      }>('SELECT role, is_active, permissions FROM users WHERE id = $1', [req.authUser.userId]);
+      const user = result.rows[0];
+      if (!user) {
+        res.status(401).json({ error: 'User account no longer exists.' });
+        return;
+      }
+      if (user.is_active === false) {
+        res.status(403).json({ error: 'Account is suspended or disabled.' });
+        return;
+      }
+      const allowed = permissions.some((p) => hasPermission(user, p));
+      if (!allowed) {
+        res.status(403).json({ error: 'Insufficient permissions for this action.' });
+        return;
+      }
+      req.authUser.role = user.role;
+      req.authUser.permissions = normalizePermissions(user.permissions, user.role);
+      next();
+    } catch {
+      res.status(500).json({ error: 'Authorization check failed' });
+    }
+  };
+}
+
+function sanitizeHexColor(raw: unknown, fallback: string): string {
+  const s = sanitizeText(raw, 24);
+  return /^#[0-9a-fA-F]{3,8}$/.test(s) ? s : fallback;
+}
+
+function parseJsonSafe<T>(raw: unknown, fallback: T): T {
+  if (typeof raw === 'string') {
+    try {
+      return JSON.parse(raw) as T;
+    } catch {
+      return fallback;
+    }
+  }
+  if (raw && typeof raw === 'object') return raw as T;
+  return fallback;
+}
+
+function sanitizeSiteSettingsInput(raw: any, base: SiteSettings): SiteSettings {
+  if (!raw || typeof raw !== 'object') return base;
+  const navItems = Array.isArray(raw.nav_items)
+    ? raw.nav_items
+        .map((item: any, idx: number) => ({
+          id: sanitizeText(item?.id, 60) || `nav-${idx + 1}`,
+          type: (['pc_builder', 'category', 'page', 'all_products'].includes(item?.type)
+            ? item.type
+            : 'category') as SiteSettings['nav_items'][number]['type'],
+          target: sanitizeText(item?.target, 80) || 'all',
+          label_ar: sanitizeText(item?.label_ar, 80) || sanitizeText(item?.label_en, 80) || 'رابط',
+          label_en: sanitizeText(item?.label_en, 80) || sanitizeText(item?.label_ar, 80) || 'Link',
+          visible: item?.visible !== false,
+          sort_order: Number.isFinite(Number(item?.sort_order)) ? Number(item.sort_order) : idx + 1,
+        }))
+        .sort((a: any, b: any) => a.sort_order - b.sort_order)
+    : base.nav_items;
+
+  const homeSections = Array.isArray(raw.home_sections)
+    ? raw.home_sections
+        .map((sec: any, idx: number) => ({
+          id: sanitizeText(sec?.id, 60) || `sec-${idx + 1}`,
+          kind: sanitizeText(sec?.kind, 40) || 'category_showcase',
+          title_ar: sanitizeText(sec?.title_ar, 120) || 'قسم المتجر',
+          title_en: sanitizeText(sec?.title_en, 120) || 'Store Section',
+          subtitle_ar: sanitizeText(sec?.subtitle_ar, 240) || '',
+          subtitle_en: sanitizeText(sec?.subtitle_en, 240) || '',
+          category_slug: sanitizeText(sec?.category_slug, 60) || '',
+          layout_style: (['carousel', 'curved_slider', 'style_3_banner', 'grid'].includes(sec?.layout_style)
+            ? sec.layout_style
+            : 'carousel') as SiteSettings['home_sections'][number]['layout_style'],
+          banner_image_url: sanitizeText(sec?.banner_image_url, 1000),
+          visible: sec?.visible !== false,
+          sort_order: Number.isFinite(Number(sec?.sort_order)) ? Number(sec.sort_order) : idx + 1,
+        }))
+        .sort((a: any, b: any) => a.sort_order - b.sort_order)
+    : base.home_sections;
+
+  const validActivities = new Set([
+    'full_pc_store',
+    'laptops_only',
+    'pc_builds_only',
+    'import_monitors',
+    'import_desktops',
+  ]);
+
+  const imgOrKeep = (val: unknown, fallback: string) => {
+    if (val === undefined) return fallback;
+    const s = sanitizeText(val, 1000);
+    if (s === '') return '';
+    return isValidImageUrl(s) ? s : fallback;
+  };
+
+  return {
+    store_name_ar: sanitizeText(raw.store_name_ar, 100) || base.store_name_ar,
+    store_name_en: sanitizeText(raw.store_name_en, 100) || base.store_name_en,
+    tagline_ar: raw.tagline_ar !== undefined ? sanitizeText(raw.tagline_ar, 220) : base.tagline_ar,
+    tagline_en: raw.tagline_en !== undefined ? sanitizeText(raw.tagline_en, 220) : base.tagline_en,
+    primary_color: sanitizeHexColor(raw.primary_color, base.primary_color),
+    accent_color: sanitizeHexColor(raw.accent_color, base.accent_color),
+    secondary_color: sanitizeHexColor(raw.secondary_color, base.secondary_color),
+    logo_desktop_light: imgOrKeep(raw.logo_desktop_light, base.logo_desktop_light),
+    logo_desktop_dark: imgOrKeep(raw.logo_desktop_dark, base.logo_desktop_dark),
+    logo_mobile_light: imgOrKeep(raw.logo_mobile_light, base.logo_mobile_light),
+    logo_mobile_dark: imgOrKeep(raw.logo_mobile_dark, base.logo_mobile_dark),
+    seo_title_ar: raw.seo_title_ar !== undefined ? sanitizeText(raw.seo_title_ar, 160) : base.seo_title_ar,
+    seo_title_en: raw.seo_title_en !== undefined ? sanitizeText(raw.seo_title_en, 160) : base.seo_title_en,
+    seo_description_ar:
+      raw.seo_description_ar !== undefined ? sanitizeText(raw.seo_description_ar, 320) : base.seo_description_ar,
+    seo_description_en:
+      raw.seo_description_en !== undefined ? sanitizeText(raw.seo_description_en, 320) : base.seo_description_en,
+    seo_keywords: raw.seo_keywords !== undefined ? sanitizeText(raw.seo_keywords, 320) : base.seo_keywords,
+    contact_phone: raw.contact_phone !== undefined ? sanitizeText(raw.contact_phone, 40) : base.contact_phone,
+    contact_email: raw.contact_email !== undefined ? sanitizeText(raw.contact_email, 160) : base.contact_email,
+    contact_address_ar:
+      raw.contact_address_ar !== undefined ? sanitizeText(raw.contact_address_ar, 200) : base.contact_address_ar,
+    contact_address_en:
+      raw.contact_address_en !== undefined ? sanitizeText(raw.contact_address_en, 200) : base.contact_address_en,
+    whatsapp_number: raw.whatsapp_number !== undefined ? sanitizeText(raw.whatsapp_number, 30) : base.whatsapp_number,
+    facebook_url: raw.facebook_url !== undefined ? sanitizeText(raw.facebook_url, 300) : base.facebook_url,
+    telegram_url: raw.telegram_url !== undefined ? sanitizeText(raw.telegram_url, 300) : base.telegram_url,
+    youtube_url: raw.youtube_url !== undefined ? sanitizeText(raw.youtube_url, 300) : base.youtube_url,
+    instagram_url: raw.instagram_url !== undefined ? sanitizeText(raw.instagram_url, 300) : base.instagram_url,
+    store_activity: validActivities.has(raw.store_activity) ? raw.store_activity : base.store_activity,
+    pc_builder_enabled:
+      typeof raw.pc_builder_enabled === 'boolean' ? raw.pc_builder_enabled : base.pc_builder_enabled,
+    nav_items: navItems,
+    home_sections: homeSections,
+  };
+}
+
+function sanitizePageBlocks(rawBlocks: unknown): PageBlock[] {
+  if (!Array.isArray(rawBlocks)) return [];
+  const validTypes = new Set(['hero', 'richtext', 'image_text', 'pricing_grid', 'cta_banner']);
+  const validSizes = new Set(['sm', 'base', 'lg', 'xl', '2xl']);
+  const validWeights = new Set(['normal', 'semibold', 'bold', 'extrabold']);
+  return rawBlocks.slice(0, 30).map((b: any, idx: number) => ({
+    id: sanitizeText(b?.id, 60) || `blk-${Date.now()}-${idx + 1}`,
+    type: (validTypes.has(b?.type) ? b.type : 'richtext') as PageBlock['type'],
+    heading_ar: sanitizeText(b?.heading_ar, 240),
+    heading_en: sanitizeText(b?.heading_en, 240),
+    body_ar: sanitizeText(b?.body_ar, 4000),
+    body_en: sanitizeText(b?.body_en, 4000),
+    image_url: sanitizeText(b?.image_url, 1000),
+    cta_label_ar: sanitizeText(b?.cta_label_ar, 80),
+    cta_label_en: sanitizeText(b?.cta_label_en, 80),
+    cta_link: sanitizeText(b?.cta_link, 300),
+    bg_color: sanitizeHexColor(b?.bg_color, '#ffffff'),
+    text_color: sanitizeHexColor(b?.text_color, '#0f172a'),
+    font_size: (validSizes.has(b?.font_size) ? b.font_size : 'base') as PageBlock['font_size'],
+    font_weight: (validWeights.has(b?.font_weight) ? b.font_weight : 'normal') as PageBlock['font_weight'],
+    text_align: b?.text_align === 'center' ? 'center' : 'start',
+    pricing_items: Array.isArray(b?.pricing_items)
+      ? b.pricing_items.slice(0, 12).map((p: any, pIdx: number) => ({
+          id: sanitizeText(p?.id, 50) || `price-${idx}-${pIdx}`,
+          title_ar: sanitizeText(p?.title_ar, 120),
+          title_en: sanitizeText(p?.title_en, 120),
+          price_text: sanitizeText(p?.price_text, 60),
+          features_ar: sanitizeText(p?.features_ar, 1000),
+          features_en: sanitizeText(p?.features_en, 1000),
+          cta_label_ar: sanitizeText(p?.cta_label_ar, 60) || 'اطلب الآن',
+          cta_label_en: sanitizeText(p?.cta_label_en, 60) || 'Order Now',
+          cta_link: sanitizeText(p?.cta_link, 200) || '/',
+          highlight_color: sanitizeHexColor(p?.highlight_color, '#1CA3EC'),
+        }))
+      : [],
+  }));
+}
+
+async function isCategoryAllowed(pool: ReturnType<typeof getPool>, categorySlug: string): Promise<boolean> {
+  const clean = categorySlug.trim().toLowerCase();
+  if (!clean) return false;
+  if (VALID_CATEGORIES.has(clean)) return true;
+  const res = await pool.query<{ id: number }>(
+    'SELECT id FROM categories WHERE slug = $1 OR filter_category = $1 LIMIT 1',
+    [clean]
+  );
+  return res.rows.length > 0;
+}
 
 export function createApiRouter(): express.Router {
   const router = express.Router();
@@ -339,6 +543,92 @@ export function createApiRouter(): express.Router {
     } catch (error) {
       console.error('Delete payment method failed:', error);
       res.status(500).json({ error: 'Failed to delete payment method' });
+    }
+  });
+
+  // ==================== ADMIN PAYMENTS LOG & VERIFICATION ====================
+
+  router.get('/admin/payments', requirePermission('manage_payments'), async (_req, res) => {
+    try {
+      const pool = getPool();
+      const [ordersRes, methodsRes] = await Promise.all([
+        pool.query(
+          `SELECT id, order_code, user_id, customer_name, customer_phone, customer_email,
+                  city, address, notes, payment_method, wallet_provider, sender_phone,
+                  tx_reference, payment_sender_name, payment_sender_phone, payment_screenshot_url,
+                  subtotal_egp, shipping_egp, total_egp, status, created_at
+           FROM orders
+           ORDER BY created_at DESC, id DESC`
+        ),
+        pool.query<PaymentMethodRecord>(
+          `SELECT * FROM payment_methods
+           WHERE LOWER(code) <> 'mobile_wallet'
+           ORDER BY sort_order ASC, id ASC`
+        ),
+      ]);
+
+      const payments = ordersRes.rows || [];
+      const prepaidOrders = payments.filter((o: any) => String(o.payment_method || '').toLowerCase() !== 'cod');
+      const codOrders = payments.filter((o: any) => String(o.payment_method || '').toLowerCase() === 'cod');
+      const pendingReviewCount = prepaidOrders.filter(
+        (o: any) => String(o.status || '').toLowerCase() === 'pending'
+      ).length;
+      const completedAmountEgp = payments
+        .filter((o: any) => String(o.status || '').toLowerCase() !== 'cancelled')
+        .reduce((sum: number, o: any) => sum + Number(o.total_egp || 0), 0);
+
+      res.json({
+        ok: true,
+        payments,
+        paymentMethods: methodsRes.rows || [],
+        summary: {
+          totalOrdersCount: payments.length,
+          prepaidCount: prepaidOrders.length,
+          codCount: codOrders.length,
+          pendingReviewCount,
+          completedAmountEgp,
+        },
+      });
+    } catch (error) {
+      console.error('Admin payments load failed:', error);
+      res.status(500).json({ error: 'Failed to load payment records' });
+    }
+  });
+
+  router.patch('/admin/payments/:orderId/status', requirePermission('manage_payments'), async (req, res) => {
+    try {
+      const orderId = Number(req.params.orderId);
+      const status = sanitizeText(req.body?.status, 30) as OrderStatus;
+      if (!Number.isInteger(orderId) || orderId <= 0 || !VALID_ORDER_STATUSES.has(status)) {
+        res.status(400).json({ error: 'Valid order ID and payment review status are required.' });
+        return;
+      }
+      const pool = getPool();
+      const updated = await pool.query('UPDATE orders SET status = $1 WHERE id = $2 RETURNING *', [status, orderId]);
+      if (updated.rows.length === 0) {
+        res.status(404).json({ error: 'Order payment record not found' });
+        return;
+      }
+      const updatedOrder = updated.rows[0];
+      void createAndDispatchNotification({
+        targetRole: 'customer',
+        targetUserId: updatedOrder.user_id ?? null,
+        eventType: 'order_status',
+        titleAr: `تحديث حالة الدفع للطلب ${updatedOrder.order_code}`,
+        titleEn: `Payment status updated for ${updatedOrder.order_code}`,
+        bodyAr:
+          status === 'confirmed'
+            ? 'تم تأكيد الدفع وجاري تجهيز طلبك'
+            : status === 'cancelled'
+              ? 'تم إلغاء الطلب ومراجعة عملية الدفع'
+              : `حالة الطلب الحالية: ${status}`,
+        bodyEn: `Your order payment/order status is now: ${status}`,
+        linkUrl: '/account',
+      });
+      res.json({ ok: true, order: updatedOrder });
+    } catch (error) {
+      console.error('Update payment order status failed:', error);
+      res.status(500).json({ error: 'Failed to update payment order status' });
     }
   });
 
@@ -694,6 +984,7 @@ export function createApiRouter(): express.Router {
       const pool = getPool();
       const perms = normalizePermissions(req.authUser?.permissions, req.authUser?.role || 'staff');
       const canOrders = perms.manage_orders;
+      const canPayments = perms.manage_payments;
       const canChat = perms.manage_chat;
       const canProducts = perms.manage_products;
       const canCustomers = perms.view_customers;
@@ -704,15 +995,18 @@ export function createApiRouter(): express.Router {
                   SUM(CASE WHEN in_stock = false THEN 1 ELSE 0 END) AS out_of_stock
            FROM products`
         ),
-        canOrders
+        canOrders || canPayments
           ? pool.query<{
               id: number;
               order_code: string;
               customer_name: string;
+              payment_method: string;
               status: string;
               total_egp: number;
               created_at: string;
-            }>('SELECT id, order_code, customer_name, status, total_egp, created_at FROM orders ORDER BY created_at DESC LIMIT 30')
+            }>(
+              'SELECT id, order_code, customer_name, payment_method, status, total_egp, created_at FROM orders ORDER BY created_at DESC LIMIT 30'
+            )
           : Promise.resolve({ rows: [] as any[] }),
         canChat
           ? pool.query<{
@@ -728,8 +1022,17 @@ export function createApiRouter(): express.Router {
           : Promise.resolve({ rows: [{ count: '0' }] }),
       ]);
 
-      const pendingOrders = ordersRes.rows.filter((o) => o.status === 'pending');
-      const shippingOrders = ordersRes.rows.filter((o) => o.status === 'shipped' || o.status === 'confirmed');
+      const pendingOrders = canOrders ? ordersRes.rows.filter((o) => o.status === 'pending') : [];
+      const shippingOrders = canOrders
+        ? ordersRes.rows.filter((o) => o.status === 'shipped' || o.status === 'confirmed')
+        : [];
+      const pendingPrepaidPayments = canPayments
+        ? ordersRes.rows.filter(
+            (o) =>
+              o.status === 'pending' &&
+              String(o.payment_method || '').toLowerCase() !== 'cod'
+          )
+        : [];
       const openChats = chatsRes.rows.filter((c) => c.status !== 'closed');
 
       const alerts: Array<{
@@ -739,7 +1042,7 @@ export function createApiRouter(): express.Router {
         titleEn: string;
         subtitleAr: string;
         subtitleEn: string;
-        targetTab: 'orders' | 'chat' | 'store';
+        targetTab: 'orders' | 'payments' | 'messages' | 'store';
         createdAt: string;
       }> = [];
 
@@ -753,6 +1056,19 @@ export function createApiRouter(): express.Router {
           subtitleEn: `${o.customer_name} · ${Number(o.total_egp || 0).toLocaleString('en-US')} EGP`,
           targetTab: 'orders',
           createdAt: o.created_at,
+        });
+      }
+
+      for (const p of pendingPrepaidPayments.slice(0, 4)) {
+        alerts.push({
+          id: `payment-review-${p.id}`,
+          type: 'order_new',
+          titleAr: `مراجعة دفع ${p.order_code}`,
+          titleEn: `Payment review ${p.order_code}`,
+          subtitleAr: `${p.customer_name} · ${p.payment_method} · ${Number(p.total_egp || 0).toLocaleString('en-US')} EGP`,
+          subtitleEn: `${p.customer_name} · ${p.payment_method}`,
+          targetTab: 'payments',
+          createdAt: p.created_at,
         });
       }
 
@@ -773,11 +1089,11 @@ export function createApiRouter(): express.Router {
         alerts.push({
           id: `chat-open-${c.id}`,
           type: 'chat_open',
-          titleAr: `محادثة مفتوحة: ${c.customer_name}`,
-          titleEn: `Open chat: ${c.customer_name}`,
+          titleAr: `رسالة / محادثة مفتوحة: ${c.customer_name}`,
+          titleEn: `Open message thread: ${c.customer_name}`,
           subtitleAr: c.room_code,
           subtitleEn: c.room_code,
-          targetTab: 'chat',
+          targetTab: 'messages',
           createdAt: c.last_message_at,
         });
       }
@@ -797,11 +1113,13 @@ export function createApiRouter(): express.Router {
       }
 
       res.json({
+        ok: true,
         summary: {
           totalProducts: Number(productsRes.rows[0]?.count ?? 0),
           outOfStockCount,
           pendingOrdersCount: pendingOrders.length,
           shippingOrdersCount: shippingOrders.length,
+          pendingPaymentsCount: pendingPrepaidPayments.length,
           openChatsCount: openChats.length,
           registeredCustomersCount: Number(customersRes.rows[0]?.count ?? 0),
         },
@@ -1058,9 +1376,41 @@ export function createApiRouter(): express.Router {
       const conditions: string[] = [];
       const params: unknown[] = [];
 
-      if (category && category !== 'all' && VALID_CATEGORIES.has(category)) {
-        params.push(category);
-        conditions.push(`category = $${params.length}`);
+      if (category && category !== 'all') {
+        const poolCatRes = await pool.query<{
+          slug: string;
+          filter_category: string;
+          filter_keywords: string;
+        }>('SELECT slug, filter_category, filter_keywords FROM categories WHERE slug = $1 LIMIT 1', [
+          category.toLowerCase(),
+        ]);
+        const dynamicCat = poolCatRes.rows[0];
+        if (dynamicCat && dynamicCat.filter_keywords) {
+          const keywords = dynamicCat.filter_keywords
+            .split(/[,|]+/)
+            .map((k) => k.trim())
+            .filter(Boolean);
+          const baseCat = (dynamicCat.filter_category || '').trim().toLowerCase();
+          if (baseCat && baseCat !== 'all') {
+            params.push(baseCat);
+            const catIdx = params.length;
+            params.push(dynamicCat.slug);
+            const slugIdx = params.length;
+            if (keywords.length > 0) {
+              const kwConds = keywords.map((kw) => {
+                params.push(`%${kw}%`);
+                const i = params.length;
+                return `(name_en ILIKE $${i} OR name_ar ILIKE $${i} OR specs_en ILIKE $${i} OR specs_ar ILIKE $${i} OR gpu ILIKE $${i} OR cpu ILIKE $${i} OR model_tag ILIKE $${i})`;
+              });
+              conditions.push(`(category = $${slugIdx} OR (category = $${catIdx} AND (${kwConds.join(' OR ')})))`);
+            } else {
+              conditions.push(`(category = $${slugIdx} OR category = $${catIdx})`);
+            }
+          }
+        } else {
+          params.push(category.toLowerCase());
+          conditions.push(`LOWER(category) = $${params.length}`);
+        }
       }
 
       if (search) {
@@ -1136,7 +1486,9 @@ export function createApiRouter(): express.Router {
         sanitizeText(req.body?.sku, 40) ||
         `BS-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 
-      if (!name_en || !VALID_CATEGORIES.has(category) || !brand || !Number.isFinite(price_egp) || price_egp <= 0) {
+      const pool = getPool();
+      const catAllowed = await isCategoryAllowed(pool, category);
+      if (!name_en || !catAllowed || !brand || !Number.isFinite(price_egp) || price_egp <= 0) {
         res.status(400).json({
           error: 'Valid product name, category, brand, and positive price in EGP are required.',
         });
@@ -1168,7 +1520,6 @@ export function createApiRouter(): express.Router {
         ? requestedTier
         : getTierFromScore(benchmark_score);
 
-      const pool = getPool();
       const inserted = await pool.query(
         `INSERT INTO products (
           sku, name_en, name_ar, specs_en, specs_ar, category, brand,
@@ -1245,9 +1596,10 @@ export function createApiRouter(): express.Router {
       const brand = req.body?.brand ? sanitizeText(req.body.brand, 60) : current.brand;
       const model_tag =
         req.body?.model_tag !== undefined ? sanitizeText(req.body.model_tag, 40) : current.model_tag;
+      const requestedCategory = sanitizeText(req.body?.category, 40).toLowerCase();
       const category =
-        req.body?.category && VALID_CATEGORIES.has(req.body.category)
-          ? req.body.category
+        requestedCategory && (await isCategoryAllowed(pool, requestedCategory))
+          ? requestedCategory
           : current.category;
       const condition =
         req.body?.condition === 'Used' || req.body?.condition === 'New'
@@ -1587,6 +1939,28 @@ export function createApiRouter(): express.Router {
         insertedItems.push(itemRes.rows[0]);
       }
 
+      void createAndDispatchNotification({
+        targetRole: 'admin_staff',
+        eventType: 'new_order',
+        titleAr: `طلب جديد ${orderCode}`,
+        titleEn: `New Order ${orderCode}`,
+        bodyAr: `${customerName} · ${totals.totalEgp.toLocaleString('en-US')} ج.م`,
+        bodyEn: `${customerName} · ${totals.totalEgp.toLocaleString('en-US')} EGP`,
+        linkUrl: '/admin',
+      });
+      if (req.authUser?.userId) {
+        void createAndDispatchNotification({
+          targetRole: 'customer',
+          targetUserId: req.authUser.userId,
+          eventType: 'order_status',
+          titleAr: `تم استلام طلبك ${orderCode}`,
+          titleEn: `Order ${orderCode} Received`,
+          bodyAr: `تم تأكيد تسجيل طلبك بنجاح بقيمة ${totals.totalEgp.toLocaleString('en-US')} ج.م`,
+          bodyEn: `Your order of ${totals.totalEgp.toLocaleString('en-US')} EGP has been placed.`,
+          linkUrl: '/account',
+        });
+      }
+
       res.status(201).json({
         order: {
           ...order,
@@ -1681,7 +2055,26 @@ export function createApiRouter(): express.Router {
         res.status(404).json({ error: 'Order not found' });
         return;
       }
-      res.json({ order: updated.rows[0] });
+      const updatedOrder = updated.rows[0];
+      const statusArMap: Record<string, string> = {
+        pending: 'طلب جديد / قيد المراجعة',
+        confirmed: 'قيد التجهيز',
+        shipped: 'قيد الشحن وفي الطريق إليك',
+        delivered: 'تم التسليم بنجاح',
+        cancelled: 'تم إلغاء الطلب',
+      };
+      void createAndDispatchNotification({
+        targetRole: 'customer',
+        targetUserId: updatedOrder.user_id ?? null,
+        eventType: 'order_status',
+        titleAr: `تحديث حالة الطلب ${updatedOrder.order_code}`,
+        titleEn: `Order ${updatedOrder.order_code} Update`,
+        bodyAr: `أصبحت حالة طلبك الآن: ${statusArMap[status] || status}`,
+        bodyEn: `Your order status is now: ${status}`,
+        linkUrl: '/account',
+      });
+
+      res.json({ order: updatedOrder });
     } catch (error) {
       console.error('Update order status failed:', error);
       res.status(500).json({ error: 'Failed to update order status' });
@@ -1837,6 +2230,30 @@ export function createApiRouter(): express.Router {
         [requestedSenderType === 'customer' ? 'open' : room.status, room.id]
       );
 
+      if (requestedSenderType === 'customer') {
+        void createAndDispatchNotification({
+          targetRole: 'admin_staff',
+          eventType: 'new_chat',
+          titleAr: `رسالة جديدة من ${customerName}`,
+          titleEn: `New message from ${customerName}`,
+          bodyAr: messageText.slice(0, 120),
+          bodyEn: messageText.slice(0, 120),
+          linkUrl: '/admin',
+        });
+      } else {
+        void createAndDispatchNotification({
+          targetRole: 'customer',
+          targetUserId: room.user_id ?? null,
+          targetRoomCode: room.room_code,
+          eventType: 'chat_reply',
+          titleAr: `رد جديد من خدمة عملاء المتجر`,
+          titleEn: `New Reply from Store Support`,
+          bodyAr: messageText.slice(0, 120),
+          bodyEn: messageText.slice(0, 120),
+          linkUrl: '/',
+        });
+      }
+
       res.status(201).json({
         roomCode: room.room_code,
         room,
@@ -1991,17 +2408,773 @@ export function createApiRouter(): express.Router {
     },
   });
 
-  router.post('/admin/upload-image', requirePermission('manage_products'), upload.single('image'), (req, res) => {
+  router.post(
+    '/admin/upload-image',
+    requireAnyPermission('manage_products', 'manage_settings'),
+    upload.single('image'),
+    (req, res) => {
+      try {
+        if (!req.file) {
+          res.status(400).json({ error: 'No image file uploaded.' });
+          return;
+        }
+        const imageUrl = `/uploads/products/${req.file.filename}`;
+        res.status(201).json({ imageUrl });
+      } catch (error: any) {
+        console.error('Image upload failed:', error);
+        res.status(500).json({ error: error.message || 'Image upload failed' });
+      }
+    }
+  );
+
+  // ==================== SITE CONFIG, CATEGORIES, BRANDS & PAGES ====================
+
+  router.get('/site-config', async (_req, res) => {
     try {
-      if (!req.file) {
-        res.status(400).json({ error: 'No image file uploaded.' });
+      const pool = getPool();
+      const [settingsRes, catsRes, brandsRes, pagesRes] = await Promise.all([
+        pool.query<{ config_json: string }>('SELECT config_json FROM site_settings WHERE id = 1'),
+        pool.query('SELECT * FROM categories WHERE is_active = true ORDER BY sort_order ASC, id ASC'),
+        pool.query('SELECT * FROM brands WHERE is_active = true ORDER BY sort_order ASC, id ASC'),
+        pool.query(
+          'SELECT id, slug, title_ar, title_en, is_published, show_in_footer, sort_order FROM pages WHERE is_published = true ORDER BY sort_order ASC, id ASC'
+        ),
+      ]);
+      const rawCfg = parseJsonSafe<Partial<SiteSettings>>(settingsRes.rows[0]?.config_json, {});
+      const settings = sanitizeSiteSettingsInput(rawCfg, DEFAULT_SITE_SETTINGS);
+      res.json({
+        settings,
+        categories: catsRes.rows,
+        brands: brandsRes.rows,
+        pages: pagesRes.rows,
+      });
+    } catch (error) {
+      console.error('Load site config failed:', error);
+      res.status(500).json({ error: 'Failed to load site configuration' });
+    }
+  });
+
+  router.get('/admin/site-settings', requirePermission('manage_settings'), async (_req, res) => {
+    try {
+      const pool = getPool();
+      const settingsRes = await pool.query<{ config_json: string }>(
+        'SELECT config_json FROM site_settings WHERE id = 1'
+      );
+      const rawCfg = parseJsonSafe<Partial<SiteSettings>>(settingsRes.rows[0]?.config_json, {});
+      res.json({ settings: sanitizeSiteSettingsInput(rawCfg, DEFAULT_SITE_SETTINGS) });
+    } catch (error) {
+      console.error('Get admin site settings failed:', error);
+      res.status(500).json({ error: 'Failed to load site settings' });
+    }
+  });
+
+  const updateSiteSettingsHandler: express.RequestHandler = async (req, res) => {
+    try {
+      const pool = getPool();
+      const existingRes = await pool.query<{ config_json: string }>(
+        'SELECT config_json FROM site_settings WHERE id = 1'
+      );
+      const current = sanitizeSiteSettingsInput(
+        parseJsonSafe<Partial<SiteSettings>>(existingRes.rows[0]?.config_json, {}),
+        DEFAULT_SITE_SETTINGS
+      );
+      const nextSettings = sanitizeSiteSettingsInput(req.body?.settings ?? req.body, current);
+      await pool.query(
+        `INSERT INTO site_settings (id, config_json, updated_at)
+         VALUES (1, $1, CURRENT_TIMESTAMP)
+         ON CONFLICT (id) DO UPDATE
+         SET config_json = EXCLUDED.config_json, updated_at = CURRENT_TIMESTAMP`,
+        [JSON.stringify(nextSettings)]
+      );
+      res.json({ settings: nextSettings });
+    } catch (error) {
+      console.error('Update site settings failed:', error);
+      res.status(500).json({ error: 'Failed to update site settings' });
+    }
+  };
+
+  router.put('/admin/site-settings', requirePermission('manage_settings'), updateSiteSettingsHandler);
+  router.patch('/admin/site-settings', requirePermission('manage_settings'), updateSiteSettingsHandler);
+
+  // ---- Categories CRUD ----
+  router.get('/categories', async (_req, res) => {
+    try {
+      const pool = getPool();
+      const result = await pool.query(
+        'SELECT * FROM categories WHERE is_active = true ORDER BY sort_order ASC, id ASC'
+      );
+      res.json({ ok: true, categories: result.rows || [] });
+    } catch (error) {
+      console.error('List categories failed:', error);
+      res.status(500).json({ error: 'Failed to load categories' });
+    }
+  });
+
+  router.get(
+    '/admin/categories',
+    requireAnyPermission('manage_products', 'manage_settings'),
+    async (_req, res) => {
+      try {
+        const pool = getPool();
+        const [catsRes, productsRes] = await Promise.all([
+          pool.query('SELECT * FROM categories ORDER BY sort_order ASC, id ASC'),
+          pool.query<{ category: string }>('SELECT category FROM products'),
+        ]);
+        const countsBySlug = new Map<string, number>();
+        for (const p of productsRes.rows || []) {
+          const key = String(p.category || '').trim().toLowerCase();
+          if (key) countsBySlug.set(key, (countsBySlug.get(key) || 0) + 1);
+        }
+        const categories = (catsRes.rows || []).map((c: any) => {
+          const slugKey = String(c.slug || '').trim().toLowerCase();
+          const filterKey = String(c.filter_category || '').trim().toLowerCase();
+          const directCount = countsBySlug.get(slugKey) || 0;
+          const fallbackCount = filterKey && filterKey !== slugKey ? countsBySlug.get(filterKey) || 0 : 0;
+          return {
+            ...c,
+            product_count: directCount > 0 ? directCount : fallbackCount,
+          };
+        });
+        res.json({ ok: true, categories });
+      } catch (error) {
+        console.error('Admin categories failed:', error);
+        res.status(500).json({ error: 'Failed to load categories' });
+      }
+    }
+  );
+
+  router.post(
+    '/admin/categories',
+    requireAnyPermission('manage_products', 'manage_settings'),
+    async (req, res) => {
+      try {
+        const name_ar = sanitizeText(req.body?.name_ar, 120);
+        const name_en = sanitizeText(req.body?.name_en, 120) || name_ar;
+        const { slug, routePath } = normalizeCategorySlug(req.body?.slug || name_en || name_ar);
+        const image_url = sanitizeText(req.body?.image_url, 1000);
+        const filter_category = sanitizeText(req.body?.filter_category, 60) || slug;
+        const filter_keywords = sanitizeText(req.body?.filter_keywords, 300);
+        const show_in_nav = req.body?.show_in_nav !== false;
+        const is_active = req.body?.is_active !== false;
+        const sort_order = Math.max(0, Math.round(Number(req.body?.sort_order ?? 10) || 10));
+
+        if (!name_ar) {
+          res.status(400).json({ error: 'Category Arabic name is required.' });
+          return;
+        }
+
+        const pool = getPool();
+        const dup = await pool.query<{ id: number }>('SELECT id FROM categories WHERE slug = $1', [slug]);
+        if (dup.rows.length > 0) {
+          res.status(409).json({ error: 'Category slug already exists.' });
+          return;
+        }
+
+        const inserted = await pool.query(
+          `INSERT INTO categories (slug, route_path, name_ar, name_en, image_url, filter_category, filter_keywords, show_in_nav, is_active, sort_order)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+           RETURNING *`,
+          [slug, routePath, name_ar, name_en, image_url, filter_category, filter_keywords, show_in_nav, is_active, sort_order]
+        );
+        res.status(201).json({ ok: true, category: inserted.rows[0] });
+      } catch (error) {
+        console.error('Create category failed:', error);
+        res.status(500).json({ error: 'Failed to create category' });
+      }
+    }
+  );
+
+  const updateCategoryHandler: express.RequestHandler = async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ error: 'Invalid category ID' });
         return;
       }
-      const imageUrl = `/uploads/products/${req.file.filename}`;
-      res.status(201).json({ imageUrl });
-    } catch (error: any) {
-      console.error('Image upload failed:', error);
-      res.status(500).json({ error: error.message || 'Image upload failed' });
+      const pool = getPool();
+      const existing = await pool.query('SELECT * FROM categories WHERE id = $1', [id]);
+      if (existing.rows.length === 0) {
+        res.status(404).json({ error: 'Category not found' });
+        return;
+      }
+      const cur = existing.rows[0];
+      const name_ar = req.body?.name_ar !== undefined ? sanitizeText(req.body.name_ar, 120) || cur.name_ar : cur.name_ar;
+      const name_en = req.body?.name_en !== undefined ? sanitizeText(req.body.name_en, 120) || name_ar : cur.name_en;
+      const slugObj = req.body?.slug !== undefined ? normalizeCategorySlug(req.body.slug) : { slug: cur.slug, routePath: cur.route_path };
+
+      if (slugObj.slug !== cur.slug) {
+        const dup = await pool.query<{ id: number }>(
+          'SELECT id FROM categories WHERE slug = $1 AND id <> $2',
+          [slugObj.slug, id]
+        );
+        if (dup.rows.length > 0) {
+          res.status(409).json({ error: 'Another category already uses this slug.' });
+          return;
+        }
+      }
+
+      const image_url = req.body?.image_url !== undefined ? sanitizeText(req.body.image_url, 1000) : cur.image_url;
+      let filter_category = req.body?.filter_category !== undefined ? sanitizeText(req.body.filter_category, 60) : cur.filter_category;
+      if (slugObj.slug !== cur.slug && (!filter_category || filter_category === cur.slug)) {
+        filter_category = slugObj.slug;
+      }
+      const filter_keywords = req.body?.filter_keywords !== undefined ? sanitizeText(req.body.filter_keywords, 300) : cur.filter_keywords;
+      const show_in_nav = typeof req.body?.show_in_nav === 'boolean' ? req.body.show_in_nav : cur.show_in_nav;
+      const is_active = typeof req.body?.is_active === 'boolean' ? req.body.is_active : cur.is_active;
+      const sort_order = req.body?.sort_order !== undefined ? Math.max(0, Math.round(Number(req.body.sort_order) || 0)) : cur.sort_order;
+
+      const updated = await pool.query(
+        `UPDATE categories
+         SET slug = $1, route_path = $2, name_ar = $3, name_en = $4, image_url = $5,
+             filter_category = $6, filter_keywords = $7, show_in_nav = $8, is_active = $9, sort_order = $10
+         WHERE id = $11
+         RETURNING *`,
+        [slugObj.slug, slugObj.routePath, name_ar, name_en, image_url, filter_category, filter_keywords, show_in_nav, is_active, sort_order, id]
+      );
+
+      // Keep products linked cleanly if a category slug is renamed
+      if (slugObj.slug !== cur.slug) {
+        await pool.query('UPDATE products SET category = $1 WHERE LOWER(category) = LOWER($2)', [
+          slugObj.slug,
+          cur.slug,
+        ]);
+      }
+
+      res.json({ ok: true, category: updated.rows[0] });
+    } catch (error) {
+      console.error('Update category failed:', error);
+      res.status(500).json({ error: 'Failed to update category' });
+    }
+  };
+
+  router.patch('/admin/categories/:id', requireAnyPermission('manage_products', 'manage_settings'), updateCategoryHandler);
+  router.put('/admin/categories/:id', requireAnyPermission('manage_products', 'manage_settings'), updateCategoryHandler);
+
+  router.delete(
+    '/admin/categories/:id',
+    requireAnyPermission('manage_products', 'manage_settings'),
+    async (req, res) => {
+      try {
+        const id = Number(req.params.id);
+        if (!Number.isInteger(id) || id <= 0) {
+          res.status(400).json({ error: 'Invalid category ID' });
+          return;
+        }
+        const pool = getPool();
+        const existing = await pool.query<{ id: number; slug: string }>(
+          'SELECT id, slug FROM categories WHERE id = $1',
+          [id]
+        );
+        if (existing.rows.length === 0) {
+          res.status(404).json({ error: 'Category not found' });
+          return;
+        }
+        const deletedSlug = existing.rows[0].slug;
+        await pool.query('DELETE FROM categories WHERE id = $1', [id]);
+        const detachedRes = await pool.query(
+          "UPDATE products SET category = 'uncategorized' WHERE LOWER(category) = LOWER($1)",
+          [deletedSlug]
+        );
+        res.json({
+          ok: true,
+          deletedId: id,
+          deletedSlug,
+          affectedProductsCount: Number(detachedRes.rowCount ?? 0),
+        });
+      } catch (error) {
+        console.error('Delete category failed:', error);
+        res.status(500).json({ error: 'Failed to delete category' });
+      }
+    }
+  );
+
+  // ---- Brands CRUD ----
+  router.get('/brands', async (_req, res) => {
+    try {
+      const pool = getPool();
+      const result = await pool.query(
+        'SELECT * FROM brands WHERE is_active = true ORDER BY sort_order ASC, id ASC'
+      );
+      res.json({ brands: result.rows });
+    } catch (error) {
+      console.error('List brands failed:', error);
+      res.status(500).json({ error: 'Failed to load brands' });
+    }
+  });
+
+  router.get(
+    '/admin/brands',
+    requireAnyPermission('manage_products', 'manage_settings'),
+    async (_req, res) => {
+      try {
+        const pool = getPool();
+        const result = await pool.query('SELECT * FROM brands ORDER BY sort_order ASC, id ASC');
+        res.json({ brands: result.rows });
+      } catch (error) {
+        console.error('Admin brands failed:', error);
+        res.status(500).json({ error: 'Failed to load brands' });
+      }
+    }
+  );
+
+  router.post(
+    '/admin/brands',
+    requireAnyPermission('manage_products', 'manage_settings'),
+    async (req, res) => {
+      try {
+        const name_ar = sanitizeText(req.body?.name_ar, 120);
+        const name_en = sanitizeText(req.body?.name_en, 120) || name_ar;
+        const { slug, routePath } = normalizeBrandSlug(req.body?.slug || name_en || name_ar);
+        const description_ar = sanitizeText(req.body?.description_ar, 400);
+        const description_en = sanitizeText(req.body?.description_en, 400) || description_ar;
+        const logo_url = sanitizeText(req.body?.logo_url, 1000);
+        const featured_category = sanitizeText(req.body?.featured_category, 60);
+        const is_active = req.body?.is_active !== false;
+        const sort_order = Math.max(0, Math.round(Number(req.body?.sort_order ?? 10) || 10));
+
+        if (!name_ar) {
+          res.status(400).json({ error: 'Brand name is required.' });
+          return;
+        }
+
+        const pool = getPool();
+        const dup = await pool.query<{ id: number }>('SELECT id FROM brands WHERE slug = $1', [slug]);
+        if (dup.rows.length > 0) {
+          res.status(409).json({ error: 'Brand slug already exists.' });
+          return;
+        }
+
+        const inserted = await pool.query(
+          `INSERT INTO brands (slug, route_path, name_ar, name_en, description_ar, description_en, logo_url, featured_category, is_active, sort_order)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+           RETURNING *`,
+          [slug, routePath, name_ar, name_en, description_ar, description_en, logo_url, featured_category, is_active, sort_order]
+        );
+        res.status(201).json({ brand: inserted.rows[0] });
+      } catch (error) {
+        console.error('Create brand failed:', error);
+        res.status(500).json({ error: 'Failed to create brand' });
+      }
+    }
+  );
+
+  const updateBrandHandler: express.RequestHandler = async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ error: 'Invalid brand ID' });
+        return;
+      }
+      const pool = getPool();
+      const existing = await pool.query('SELECT * FROM brands WHERE id = $1', [id]);
+      if (existing.rows.length === 0) {
+        res.status(404).json({ error: 'Brand not found' });
+        return;
+      }
+      const cur = existing.rows[0];
+      const name_ar = req.body?.name_ar !== undefined ? sanitizeText(req.body.name_ar, 120) || cur.name_ar : cur.name_ar;
+      const name_en = req.body?.name_en !== undefined ? sanitizeText(req.body.name_en, 120) || name_ar : cur.name_en;
+      const slugObj = req.body?.slug !== undefined ? normalizeBrandSlug(req.body.slug) : { slug: cur.slug, routePath: cur.route_path };
+      const description_ar = req.body?.description_ar !== undefined ? sanitizeText(req.body.description_ar, 400) : cur.description_ar;
+      const description_en = req.body?.description_en !== undefined ? sanitizeText(req.body.description_en, 400) : cur.description_en;
+      const logo_url = req.body?.logo_url !== undefined ? sanitizeText(req.body.logo_url, 1000) : cur.logo_url;
+      const featured_category = req.body?.featured_category !== undefined ? sanitizeText(req.body.featured_category, 60) : cur.featured_category;
+      const is_active = typeof req.body?.is_active === 'boolean' ? req.body.is_active : cur.is_active;
+      const sort_order = req.body?.sort_order !== undefined ? Math.max(0, Math.round(Number(req.body.sort_order) || 0)) : cur.sort_order;
+
+      const updated = await pool.query(
+        `UPDATE brands
+         SET slug = $1, route_path = $2, name_ar = $3, name_en = $4, description_ar = $5,
+             description_en = $6, logo_url = $7, featured_category = $8, is_active = $9, sort_order = $10
+         WHERE id = $11
+         RETURNING *`,
+        [slugObj.slug, slugObj.routePath, name_ar, name_en, description_ar, description_en, logo_url, featured_category, is_active, sort_order, id]
+      );
+      res.json({ brand: updated.rows[0] });
+    } catch (error) {
+      console.error('Update brand failed:', error);
+      res.status(500).json({ error: 'Failed to update brand' });
+    }
+  };
+
+  router.patch('/admin/brands/:id', requireAnyPermission('manage_products', 'manage_settings'), updateBrandHandler);
+  router.put('/admin/brands/:id', requireAnyPermission('manage_products', 'manage_settings'), updateBrandHandler);
+
+  router.delete(
+    '/admin/brands/:id',
+    requireAnyPermission('manage_products', 'manage_settings'),
+    async (req, res) => {
+      try {
+        const id = Number(req.params.id);
+        if (!Number.isInteger(id) || id <= 0) {
+          res.status(400).json({ error: 'Invalid brand ID' });
+          return;
+        }
+        const pool = getPool();
+        const deleted = await pool.query('DELETE FROM brands WHERE id = $1 RETURNING id', [id]);
+        if (deleted.rows.length === 0) {
+          res.status(404).json({ error: 'Brand not found' });
+          return;
+        }
+        res.json({ ok: true, deletedId: id });
+      } catch (error) {
+        console.error('Delete brand failed:', error);
+        res.status(500).json({ error: 'Failed to delete brand' });
+      }
+    }
+  );
+
+  // ---- Pages & Visual Page Builder ----
+  router.get('/pages', async (_req, res) => {
+    try {
+      const pool = getPool();
+      const result = await pool.query(
+        'SELECT id, slug, title_ar, title_en, is_published, show_in_footer, sort_order FROM pages WHERE is_published = true ORDER BY sort_order ASC, id ASC'
+      );
+      res.json({ pages: result.rows });
+    } catch (error) {
+      console.error('List pages failed:', error);
+      res.status(500).json({ error: 'Failed to load pages' });
+    }
+  });
+
+  router.get('/pages/:slug', async (req: AuthenticatedRequest, res) => {
+    try {
+      const slug = normalizePageSlug(req.params.slug);
+      const pool = getPool();
+      const result = await pool.query('SELECT * FROM pages WHERE slug = $1 LIMIT 1', [slug]);
+      const row = result.rows[0];
+      if (!row) {
+        res.status(404).json({ error: 'Page not found' });
+        return;
+      }
+      const isStaffAdmin = req.authUser?.role === 'admin' || req.authUser?.role === 'staff';
+      if (!row.is_published && !isStaffAdmin) {
+        res.status(404).json({ error: 'Page not found' });
+        return;
+      }
+      res.json({
+        page: {
+          ...row,
+          blocks: parseJsonSafe<PageBlock[]>(row.blocks_json, []),
+        },
+      });
+    } catch (error) {
+      console.error('Get page failed:', error);
+      res.status(500).json({ error: 'Failed to load page' });
+    }
+  });
+
+  router.get('/admin/pages', requirePermission('manage_settings'), async (_req, res) => {
+    try {
+      const pool = getPool();
+      const result = await pool.query('SELECT * FROM pages ORDER BY sort_order ASC, id ASC');
+      res.json({
+        pages: result.rows.map((r: any) => ({
+          ...r,
+          blocks: parseJsonSafe<PageBlock[]>(r.blocks_json, []),
+        })),
+      });
+    } catch (error) {
+      console.error('Admin pages failed:', error);
+      res.status(500).json({ error: 'Failed to load admin pages' });
+    }
+  });
+
+  router.post('/admin/pages', requirePermission('manage_settings'), async (req, res) => {
+    try {
+      const title_ar = sanitizeText(req.body?.title_ar, 160);
+      const title_en = sanitizeText(req.body?.title_en, 160) || title_ar;
+      const slug = normalizePageSlug(req.body?.slug || title_en || title_ar);
+      const blocks = sanitizePageBlocks(req.body?.blocks);
+      const is_published = req.body?.is_published !== false;
+      const show_in_footer = req.body?.show_in_footer !== false;
+      const sort_order = Math.max(0, Math.round(Number(req.body?.sort_order ?? 10) || 10));
+
+      if (!title_ar) {
+        res.status(400).json({ error: 'Page Arabic title is required.' });
+        return;
+      }
+
+      const pool = getPool();
+      const dup = await pool.query<{ id: number }>('SELECT id FROM pages WHERE slug = $1', [slug]);
+      if (dup.rows.length > 0) {
+        res.status(409).json({ error: 'A page with this slug already exists.' });
+        return;
+      }
+
+      const inserted = await pool.query(
+        `INSERT INTO pages (slug, title_ar, title_en, blocks_json, is_published, show_in_footer, sort_order)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING *`,
+        [slug, title_ar, title_en, JSON.stringify(blocks), is_published, show_in_footer, sort_order]
+      );
+      const row = inserted.rows[0];
+      res.status(201).json({ page: { ...row, blocks } });
+    } catch (error) {
+      console.error('Create page failed:', error);
+      res.status(500).json({ error: 'Failed to create page' });
+    }
+  });
+
+  const updatePageHandler: express.RequestHandler = async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ error: 'Invalid page ID' });
+        return;
+      }
+      const pool = getPool();
+      const existing = await pool.query('SELECT * FROM pages WHERE id = $1', [id]);
+      if (existing.rows.length === 0) {
+        res.status(404).json({ error: 'Page not found' });
+        return;
+      }
+      const cur = existing.rows[0];
+      const title_ar = req.body?.title_ar !== undefined ? sanitizeText(req.body.title_ar, 160) || cur.title_ar : cur.title_ar;
+      const title_en = req.body?.title_en !== undefined ? sanitizeText(req.body.title_en, 160) || title_ar : cur.title_en;
+      const slug = req.body?.slug !== undefined ? normalizePageSlug(req.body.slug) : cur.slug;
+      const blocks = req.body?.blocks !== undefined ? sanitizePageBlocks(req.body.blocks) : parseJsonSafe<PageBlock[]>(cur.blocks_json, []);
+      const is_published = typeof req.body?.is_published === 'boolean' ? req.body.is_published : cur.is_published;
+      const show_in_footer = typeof req.body?.show_in_footer === 'boolean' ? req.body.show_in_footer : cur.show_in_footer;
+      const sort_order = req.body?.sort_order !== undefined ? Math.max(0, Math.round(Number(req.body.sort_order) || 0)) : cur.sort_order;
+
+      const updated = await pool.query(
+        `UPDATE pages
+         SET slug = $1, title_ar = $2, title_en = $3, blocks_json = $4,
+             is_published = $5, show_in_footer = $6, sort_order = $7, updated_at = CURRENT_TIMESTAMP
+         WHERE id = $8
+         RETURNING *`,
+        [slug, title_ar, title_en, JSON.stringify(blocks), is_published, show_in_footer, sort_order, id]
+      );
+      const row = updated.rows[0];
+      res.json({ page: { ...row, blocks } });
+    } catch (error) {
+      console.error('Update page failed:', error);
+      res.status(500).json({ error: 'Failed to update page' });
+    }
+  };
+
+  router.patch('/admin/pages/:id', requirePermission('manage_settings'), updatePageHandler);
+  router.put('/admin/pages/:id', requirePermission('manage_settings'), updatePageHandler);
+
+  router.delete('/admin/pages/:id', requirePermission('manage_settings'), async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ error: 'Invalid page ID' });
+        return;
+      }
+      const pool = getPool();
+      const deleted = await pool.query('DELETE FROM pages WHERE id = $1 RETURNING id', [id]);
+      if (deleted.rows.length === 0) {
+        res.status(404).json({ error: 'Page not found' });
+        return;
+      }
+      res.json({ ok: true, deletedId: id });
+    } catch (error) {
+      console.error('Delete page failed:', error);
+      res.status(500).json({ error: 'Failed to delete page' });
+    }
+  });
+
+  // ==================== WEB PUSH & LIVE NOTIFICATIONS ====================
+
+  router.get('/push/vapid-public-key', async (_req, res) => {
+    try {
+      const { publicKey } = await getOrCreateVapidKeys();
+      res.json({ publicKey });
+    } catch (error) {
+      console.error('Failed to get VAPID public key:', error);
+      res.status(500).json({ error: 'Failed to load Web Push key' });
+    }
+  });
+
+  router.post('/push/subscribe', async (req: AuthenticatedRequest, res) => {
+    try {
+      const endpoint = sanitizeText(req.body?.endpoint, 1000);
+      const p256dh = sanitizeText(req.body?.keys?.p256dh || req.body?.p256dh, 300);
+      const auth = sanitizeText(req.body?.keys?.auth || req.body?.auth, 300);
+      const chatRoomCode = sanitizeText(req.body?.chatRoomCode, 64);
+      if (!endpoint || !p256dh || !auth) {
+        res.status(400).json({ error: 'Valid push subscription payload is required.' });
+        return;
+      }
+
+      const pool = getPool();
+      let resolvedRole: UserRole = 'customer';
+      let userId: number | null = req.authUser?.userId ?? null;
+      if (userId) {
+        const uRes = await pool.query<{ role: UserRole; is_active: boolean }>(
+          'SELECT role, is_active FROM users WHERE id = $1',
+          [userId]
+        );
+        const u = uRes.rows[0];
+        if (u && u.is_active !== false) {
+          resolvedRole = u.role;
+        } else {
+          userId = null;
+        }
+      }
+
+      await pool.query(
+        `INSERT INTO push_subscriptions (user_id, role, chat_room_code, endpoint, p256dh, auth)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (endpoint) DO UPDATE
+         SET user_id = EXCLUDED.user_id,
+             role = EXCLUDED.role,
+             chat_room_code = COALESCE(NULLIF(EXCLUDED.chat_room_code, ''), push_subscriptions.chat_room_code),
+             p256dh = EXCLUDED.p256dh,
+             auth = EXCLUDED.auth`,
+        [userId, resolvedRole, chatRoomCode, endpoint, p256dh, auth]
+      );
+      res.status(201).json({ ok: true, role: resolvedRole });
+    } catch (error) {
+      console.error('Push subscribe failed:', error);
+      res.status(500).json({ error: 'Failed to save push subscription' });
+    }
+  });
+
+  router.post('/push/unsubscribe', async (req, res) => {
+    try {
+      const endpoint = sanitizeText(req.body?.endpoint, 1000);
+      if (!endpoint) {
+        res.status(400).json({ error: 'Subscription endpoint required.' });
+        return;
+      }
+      const pool = getPool();
+      await pool.query('DELETE FROM push_subscriptions WHERE endpoint = $1', [endpoint]);
+      res.json({ ok: true });
+    } catch (error) {
+      console.error('Push unsubscribe failed:', error);
+      res.status(500).json({ error: 'Failed to unsubscribe' });
+    }
+  });
+
+  router.get('/notifications/poll', async (req: AuthenticatedRequest, res) => {
+    try {
+      const pool = getPool();
+      const roomCode = sanitizeText(req.query.roomCode, 64);
+      let isAdminOrStaff = false;
+
+      if (req.authUser?.userId) {
+        const uRes = await pool.query<{ role: UserRole; is_active: boolean }>(
+          'SELECT role, is_active FROM users WHERE id = $1',
+          [req.authUser.userId]
+        );
+        const u = uRes.rows[0];
+        if (u && u.is_active !== false && (u.role === 'admin' || u.role === 'staff')) {
+          isAdminOrStaff = true;
+        }
+      }
+
+      if (isAdminOrStaff) {
+        const notifsRes = await pool.query(
+          `SELECT * FROM notifications
+           WHERE target_role = 'admin_staff'
+           ORDER BY id DESC
+           LIMIT 30`
+        );
+        const unreadCount = notifsRes.rows.filter((n: any) => !n.is_read).length;
+        res.json({ notifications: notifsRes.rows, unreadCount });
+        return;
+      }
+
+      if (req.authUser?.userId || roomCode) {
+        const notifsRes = await pool.query(
+          `SELECT * FROM notifications
+           WHERE target_role = 'customer'
+             AND (($1::integer IS NOT NULL AND target_user_id = $1) OR ($2 <> '' AND target_room_code = $2))
+           ORDER BY id DESC
+           LIMIT 25`,
+          [req.authUser?.userId ?? null, roomCode]
+        );
+        const unreadCount = notifsRes.rows.filter((n: any) => !n.is_read).length;
+        res.json({ notifications: notifsRes.rows, unreadCount });
+        return;
+      }
+
+      res.json({ notifications: [], unreadCount: 0 });
+    } catch (error) {
+      console.error('Notification poll failed:', error);
+      res.status(500).json({ error: 'Failed to poll notifications' });
+    }
+  });
+
+  router.post('/notifications/read', async (req: AuthenticatedRequest, res) => {
+    try {
+      const pool = getPool();
+      const roomCode = sanitizeText(req.body?.roomCode, 64);
+      const ids = Array.isArray(req.body?.ids)
+        ? req.body.ids.map((n: any) => Number(n)).filter((n: number) => Number.isInteger(n) && n > 0)
+        : [];
+
+      let isAdminOrStaff = false;
+      if (req.authUser?.userId) {
+        const uRes = await pool.query<{ role: UserRole; is_active: boolean }>(
+          'SELECT role, is_active FROM users WHERE id = $1',
+          [req.authUser.userId]
+        );
+        const u = uRes.rows[0];
+        if (u && u.is_active !== false && (u.role === 'admin' || u.role === 'staff')) {
+          isAdminOrStaff = true;
+        }
+      }
+
+      if (isAdminOrStaff) {
+        if (ids.length > 0) {
+          await pool.query(
+            `UPDATE notifications SET is_read = true WHERE target_role = 'admin_staff' AND id = ANY($1::int[])`,
+            [ids]
+          );
+        } else {
+          await pool.query(`UPDATE notifications SET is_read = true WHERE target_role = 'admin_staff'`);
+        }
+        res.json({ ok: true });
+        return;
+      }
+
+      if (req.authUser?.userId || roomCode) {
+        if (ids.length > 0) {
+          await pool.query(
+            `UPDATE notifications SET is_read = true
+             WHERE target_role = 'customer' AND id = ANY($1::int[])
+               AND (($2::integer IS NOT NULL AND target_user_id = $2) OR ($3 <> '' AND target_room_code = $3))`,
+            [ids, req.authUser?.userId ?? null, roomCode]
+          );
+        } else {
+          await pool.query(
+            `UPDATE notifications SET is_read = true
+             WHERE target_role = 'customer'
+               AND (($1::integer IS NOT NULL AND target_user_id = $1) OR ($2 <> '' AND target_room_code = $2))`,
+            [req.authUser?.userId ?? null, roomCode]
+          );
+        }
+      }
+      res.json({ ok: true });
+    } catch (error) {
+      console.error('Mark notifications read failed:', error);
+      res.status(500).json({ error: 'Failed to update notifications' });
+    }
+  });
+
+  router.post('/admin/push/test', requireStaffOrAdmin, async (req, res) => {
+    try {
+      const titleAr = sanitizeText(req.body?.titleAr, 120) || 'تنبيه تجريبي من PC Zone Store';
+      const bodyAr = sanitizeText(req.body?.bodyAr, 240) || 'تم تفعيل إشعارات الويب الفورية بنجاح في المتجر ولوحة الإدارة.';
+      const id = await createAndDispatchNotification({
+        targetRole: 'admin_staff',
+        eventType: 'test',
+        titleAr,
+        titleEn: 'Test Web Push Notification',
+        bodyAr,
+        bodyEn: 'Web Push notifications are active and connected.',
+        linkUrl: '/admin',
+      });
+      res.status(201).json({ ok: true, notificationId: id });
+    } catch (error) {
+      console.error('Test push failed:', error);
+      res.status(500).json({ error: 'Failed to send test notification' });
     }
   });
 

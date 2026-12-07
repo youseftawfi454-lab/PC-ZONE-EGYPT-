@@ -15,7 +15,7 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png', '.htaccess'],
+        includeAssets: ['icon.svg', 'apple-touch-icon.png', '.htaccess', 'push-sw.js'],
         manifest: {
           id: '/',
           name: 'PC Zone Store',
@@ -49,6 +49,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          importScripts: ['/push-sw.js'],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
           cleanupOutdatedCaches: true,
           clientsClaim: true,

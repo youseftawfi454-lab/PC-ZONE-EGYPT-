@@ -1,25 +1,34 @@
-# PC Zone Store cPanel public_html Apache Configuration
+# PC Zone Store cPanel public_html Apache / Passenger Configuration
 <IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteBase /
 
-  # Do not rewrite /api, /uploads, or /brands requests
+  # Allow direct access to API, uploads, brand assets, PWA manifest and service workers
   RewriteRule ^api/ - [L]
   RewriteRule ^uploads/ - [L]
   RewriteRule ^brands/ - [L]
+  RewriteRule ^sw\.js$ - [L]
+  RewriteRule ^push-sw\.js$ - [L]
+  RewriteRule ^registerSW\.js$ - [L]
+  RewriteRule ^workbox-.*\.js$ - [L]
+  RewriteRule ^manifest\.(json|webmanifest)$ - [L]
 
-  # Serve existing files and directories directly
+  # Serve existing physical files or directories directly
   RewriteCond %{REQUEST_FILENAME} -f [OR]
   RewriteCond %{REQUEST_FILENAME} -d
   RewriteRule ^ - [L]
 
-  # Fallback all SPA routes (/admin, /product/:id, etc.) to index.html
+  # Fallback all SPA routes (/admin, /admin/payments, /product/:id, etc.) to index.html
   RewriteRule ^ index.html [L]
 </IfModule>
 
 <IfModule mod_headers.c>
-  # Ensure SPA index.html, Service Worker, and Web App Manifest are never aggressively cached
-  <FilesMatch "^(index\.html|sw\.js|registerSW\.js|manifest\.webmanifest|manifest\.json)$">
+  # Prevent caching for SPA index.html, PWA Service Workers, and Manifests
+  <FilesMatch "^(index\.html|sw\.js|push-sw\.js|registerSW\.js|manifest\.webmanifest|manifest\.json)$">
     Header set Cache-Control "no-cache, no-store, must-revalidate"
+  </FilesMatch>
+  # Enable CORS for uploaded/static media assets
+  <FilesMatch "\.(jpg|jpeg|png|webp|gif|svg)$">
+    Header set Access-Control-Allow-Origin "*"
   </FilesMatch>
 </IfModule>

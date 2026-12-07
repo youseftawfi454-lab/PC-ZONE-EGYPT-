@@ -1,12 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Cpu, Layers, Pause, Play } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Cpu, Layers, Pause, Play, Sparkles } from 'lucide-react';
 import { CATEGORIES, TEXT, type Lang } from '../i18n/translations.ts';
+import type { BrandRecord, CategoryRecord, HomeSectionConfig, SiteSettings } from '../lib/api.ts';
 import type { DrawerFilterSelection, Product, ProductCategory } from '../shared/catalogLogic.ts';
+import { DEFAULT_SITE_SETTINGS, productMatchesDynamicCategory } from '../shared/siteConfig.ts';
 import { InvertedSectionHeader } from './HeroSection.tsx';
 import { ProductCard } from './ProductCard.tsx';
 
 interface CategoryCarouselRowProps {
   title: string;
+  subtitle?: string;
   categoryId: ProductCategory;
   products: Product[];
   lang: Lang;
@@ -17,10 +20,13 @@ interface CategoryCarouselRowProps {
   onAddToCart: (p: Product) => void;
   onOpenDetail: (p: Product) => void;
   onViewAll: (cat: ProductCategory) => void;
+  layoutStyle?: HomeSectionConfig['layout_style'];
+  bannerImageUrl?: string;
 }
 
 const CategoryCarouselRow: React.FC<CategoryCarouselRowProps> = ({
   title,
+  subtitle,
   categoryId,
   products,
   lang,
@@ -31,6 +37,8 @@ const CategoryCarouselRow: React.FC<CategoryCarouselRowProps> = ({
   onAddToCart,
   onOpenDetail,
   onViewAll,
+  layoutStyle = 'carousel',
+  bannerImageUrl,
 }) => {
   const t = TEXT[lang];
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -58,6 +66,147 @@ const CategoryCarouselRow: React.FC<CategoryCarouselRowProps> = ({
   };
 
   if (products.length === 0) return null;
+
+  // الشكل رقم 3: بانر مميز بصورة + شريط منتجات
+  if (layoutStyle === 'style_3_banner') {
+    return (
+      <section className="rounded-3xl overflow-hidden bg-gradient-to-br from-[#0e172a] via-[#162A45] to-[#0077b6] text-white p-5 sm:p-7 shadow-lg space-y-5">
+        <div className="flex flex-col md:flex-row items-center justify-between gap-5">
+          <div className="space-y-2 text-center md:text-start">
+            <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-widest text-[#38bdf8]">
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>{lang === 'ar' ? 'قسم مميز' : 'FEATURED SHOWCASE'}</span>
+            </span>
+            <h2 className="text-2xl sm:text-3xl font-extrabold text-white">{title}</h2>
+            {subtitle && <p className="text-xs sm:text-sm text-sky-100/90 max-w-xl">{subtitle}</p>}
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => onViewAll(categoryId)}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#1CA3EC] hover:bg-sky-400 text-white px-5 py-2 text-xs font-extrabold shadow-sm transition-colors cursor-pointer"
+              >
+                <span>{t.viewAll}</span>
+              </button>
+            </div>
+          </div>
+          {bannerImageUrl && (
+            <div className="w-full max-w-[230px] aspect-[16/10] rounded-2xl bg-white p-2.5 flex items-center justify-center shrink-0 shadow-md">
+              <img
+                src={bannerImageUrl}
+                alt={title}
+                className="w-full h-full object-contain"
+                referrerPolicy="no-referrer"
+              />
+            </div>
+          )}
+        </div>
+
+        <div ref={scrollRef} className="flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-1 text-slate-900">
+          {products.slice(0, 8).map((product) => (
+            <ProductCard
+              key={product.id}
+              product={product}
+              lang={lang}
+              inWishlist={wishlistIds.includes(product.id)}
+              inCompare={compareIds.includes(product.id)}
+              onToggleWishlist={onToggleWishlist}
+              onToggleCompare={onToggleCompare}
+              onAddToCart={onAddToCart}
+              onOpenDetail={onOpenDetail}
+              className="shrink-0 w-[250px] sm:w-[275px]"
+            />
+          ))}
+        </div>
+      </section>
+    );
+  }
+
+  if (layoutStyle === 'curved_slider') {
+    return (
+      <section className="rounded-[28px] bg-gradient-to-b from-[#25AAF0] via-[#1CA3EC] to-[#0099E5] pb-6 shadow-md overflow-hidden">
+        <InvertedSectionHeader
+          title={title}
+          leftSlot={
+            <button
+              type="button"
+              onClick={() => onViewAll(categoryId)}
+              className="text-white text-xs sm:text-sm font-extrabold hover:underline cursor-pointer"
+            >
+              {t.viewAll}
+            </button>
+          }
+          rightSlot={
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => scrollByAmount('prev')}
+                aria-label={lang === 'ar' ? 'السابق' : 'Previous'}
+                className="w-8 h-8 rounded-full bg-white/30 hover:bg-white/45 text-white flex items-center justify-center cursor-pointer"
+              >
+                {lang === 'ar' ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollByAmount('next')}
+                aria-label={lang === 'ar' ? 'التالي' : 'Next'}
+                className="w-8 h-8 rounded-full bg-white/30 hover:bg-white/45 text-white flex items-center justify-center cursor-pointer"
+              >
+                {lang === 'ar' ? <ChevronLeft className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+              </button>
+            </div>
+          }
+        />
+        <div ref={scrollRef} className="px-4 sm:px-6 flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-1">
+          {products.map((product) => (
+            <ProductCard
+              key={product.id}
+              product={product}
+              lang={lang}
+              inWishlist={wishlistIds.includes(product.id)}
+              inCompare={compareIds.includes(product.id)}
+              onToggleWishlist={onToggleWishlist}
+              onToggleCompare={onToggleCompare}
+              onAddToCart={onAddToCart}
+              onOpenDetail={onOpenDetail}
+              className="shrink-0 w-[250px] sm:w-[275px]"
+            />
+          ))}
+        </div>
+      </section>
+    );
+  }
+
+  if (layoutStyle === 'grid') {
+    return (
+      <section className="space-y-4">
+        <div className="flex items-center justify-between gap-4">
+          <h2 className="text-xl sm:text-2xl font-extrabold text-[#162A45] dark:text-white">{title}</h2>
+          <button
+            type="button"
+            onClick={() => onViewAll(categoryId)}
+            className="text-sm font-bold text-[#0099E5] dark:text-[#38bdf8] hover:underline whitespace-nowrap cursor-pointer"
+          >
+            {t.viewAll}
+          </button>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {products.slice(0, 8).map((product) => (
+            <ProductCard
+              key={product.id}
+              product={product}
+              lang={lang}
+              inWishlist={wishlistIds.includes(product.id)}
+              inCompare={compareIds.includes(product.id)}
+              onToggleWishlist={onToggleWishlist}
+              onToggleCompare={onToggleCompare}
+              onAddToCart={onAddToCart}
+              onOpenDetail={onOpenDetail}
+            />
+          ))}
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section className="space-y-4">
@@ -152,6 +301,9 @@ interface ProductSectionProps {
   onOpenDetail: (p: Product) => void;
   onOpenCompare?: () => void;
   onOpenPCBuilder?: () => void;
+  siteSettings?: SiteSettings;
+  dynamicCategories?: CategoryRecord[];
+  activeBrand?: BrandRecord | null;
 }
 
 export const ProductSection: React.FC<ProductSectionProps> = ({
@@ -178,11 +330,16 @@ export const ProductSection: React.FC<ProductSectionProps> = ({
   onOpenDetail,
   onOpenCompare,
   onOpenPCBuilder,
+  siteSettings = DEFAULT_SITE_SETTINGS,
+  dynamicCategories = [],
+  activeBrand = null,
 }) => {
   const t = TEXT[lang];
   const newlyScrollRef = useRef<HTMLDivElement | null>(null);
+  const pcBuilderEnabled = siteSettings.pc_builder_enabled !== false;
 
   const isFilteredView =
+    Boolean(activeBrand) ||
     Boolean(drawerFilter) ||
     selectedCategory !== 'all' ||
     searchQuery.trim().length > 0 ||
@@ -281,23 +438,59 @@ export const ProductSection: React.FC<ProductSectionProps> = ({
       </div>
 
       {isFilteredView ? (
-        <section className="space-y-4">
+        <section className="space-y-5">
+          {activeBrand && (
+            <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-6 flex flex-col sm:flex-row items-center gap-4 shadow-xs">
+              {activeBrand.logo_url && (
+                <div className="w-20 h-20 rounded-2xl bg-[#F4F7FA] dark:bg-slate-800 border border-slate-200 dark:border-slate-700 p-2 flex items-center justify-center shrink-0">
+                  <img
+                    src={activeBrand.logo_url}
+                    alt={lang === 'ar' ? activeBrand.name_ar : activeBrand.name_en}
+                    className="max-w-full max-h-full object-contain"
+                    referrerPolicy="no-referrer"
+                  />
+                </div>
+              )}
+              <div className="text-center sm:text-start space-y-1 flex-1">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-[#0099E5]">
+                  {activeBrand.route_path || `/mark/${activeBrand.slug}`}
+                </span>
+                <h1 className="text-2xl font-extrabold text-[#162A45] dark:text-white">
+                  {lang === 'ar' ? activeBrand.name_ar : activeBrand.name_en}
+                </h1>
+                {(activeBrand.description_ar || activeBrand.description_en) && (
+                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
+                    {lang === 'ar' ? activeBrand.description_ar : activeBrand.description_en}
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
           <div className="flex items-center justify-between gap-4">
             <h2 className="text-xl sm:text-2xl font-extrabold text-[#162A45] dark:text-white">
-              {drawerFilter
+              {activeBrand
                 ? lang === 'ar'
-                  ? drawerFilter.labelAr
-                  : drawerFilter.labelEn
-                : selectedCategory === 'all'
-                  ? t.allProducts
-                  : lang === 'ar'
-                    ? CATEGORIES.find((c) => c.id === selectedCategory)?.labelAr
-                    : CATEGORIES.find((c) => c.id === selectedCategory)?.labelEn}
+                  ? `منتجات ${activeBrand.name_ar}`
+                  : `${activeBrand.name_en} Products`
+                : drawerFilter
+                  ? lang === 'ar'
+                    ? drawerFilter.labelAr
+                    : drawerFilter.labelEn
+                  : selectedCategory === 'all'
+                    ? t.allProducts
+                    : lang === 'ar'
+                      ? dynamicCategories.find((c) => c.slug === selectedCategory)?.name_ar ||
+                        CATEGORIES.find((c) => c.id === selectedCategory)?.labelAr ||
+                        selectedCategory
+                      : dynamicCategories.find((c) => c.slug === selectedCategory)?.name_en ||
+                        CATEGORIES.find((c) => c.id === selectedCategory)?.labelEn ||
+                        selectedCategory}
               <span className="ms-2 text-sm font-semibold text-slate-500 tabular-nums">
                 ({filteredProducts.length})
               </span>
             </h2>
-            {(selectedCategory !== 'all' || drawerFilter) && (
+            {(selectedCategory !== 'all' || drawerFilter || activeBrand) && (
               <button
                 type="button"
                 onClick={onResetFilters}
@@ -339,120 +532,201 @@ export const ProductSection: React.FC<ProductSectionProps> = ({
         </section>
       ) : (
         <div className="space-y-12">
-          {/* "NEWLY ARRIVED" Curved Sky-Blue Section (Exact Sigma Inverted-Tab Cutout) */}
-          {newlyArrived.length > 0 && (
-            <section className="rounded-[28px] bg-gradient-to-b from-[#25AAF0] via-[#1CA3EC] to-[#0099E5] pb-6 shadow-md overflow-hidden">
-              <InvertedSectionHeader
-                title={t.newlyArrived}
-                leftSlot={<div className="w-10 hidden sm:block" />}
-                rightSlot={
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => scrollNewly('prev')}
-                      aria-label={lang === 'ar' ? 'السابق' : 'Previous'}
-                      className="w-8 h-8 rounded-full bg-white/30 hover:bg-white/45 text-white flex items-center justify-center cursor-pointer"
-                    >
-                      {lang === 'ar' ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => scrollNewly('next')}
-                      aria-label={lang === 'ar' ? 'التالي' : 'Next'}
-                      className="w-8 h-8 rounded-full bg-white/30 hover:bg-white/45 text-white flex items-center justify-center cursor-pointer"
-                    >
-                      {lang === 'ar' ? <ChevronLeft className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-                    </button>
-                  </div>
-                }
-              />
-
-              <div
-                ref={newlyScrollRef}
-                className="px-4 sm:px-6 flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-1"
-              >
-                {newlyArrived.map((product) => (
-                  <ProductCard
-                    key={`new-${product.id}`}
-                    product={product}
-                    lang={lang}
-                    inWishlist={wishlistIds.includes(product.id)}
-                    inCompare={compareIds.includes(product.id)}
-                    onToggleWishlist={onToggleWishlist}
-                    onToggleCompare={onToggleCompare}
-                    onAddToCart={onAddToCart}
-                    onOpenDetail={onOpenDetail}
-                    className="shrink-0 w-[250px] sm:w-[275px]"
-                  />
-                ))}
-              </div>
-            </section>
-          )}
-
-          {/* BUNDLES / التجميعات Promotional Spotlight Banner */}
-          <div className="rounded-3xl overflow-hidden bg-gradient-to-r from-[#091224] via-[#162A45] to-[#0077b6] text-white p-6 sm:p-8 flex flex-col md:flex-row items-center justify-between gap-6 shadow-md">
-            <div className="space-y-2 text-center md:text-start">
-              <span className="text-xs font-extrabold uppercase tracking-widest text-[#38bdf8]">
-                BUNDLES · التجميعات
-              </span>
-              <h3 className="text-2xl sm:text-3xl font-extrabold">
-                {lang === 'ar' ? 'تجميعات PC كاملة مصممة خصيصاً لك' : 'Ready-to-Ship & Custom PC Bundles'}
-              </h3>
-              <p className="text-sm text-sky-100/85 max-w-xl">
-                {lang === 'ar'
-                  ? 'اختر المعالج وكارت الشاشة والرام والشاشة في دقائق عبر صانع التجميعات أو استعرض التجميعات المختبرة.'
-                  : 'Pick your CPU, GPU, Motherboard, RAM & Monitor in minutes with PC Builder or shop tested bundles.'}
-              </p>
-              <div className="pt-2 flex flex-wrap items-center justify-center md:justify-start gap-3">
-                {onOpenPCBuilder && (
-                  <button
-                    type="button"
-                    onClick={onOpenPCBuilder}
-                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#1CA3EC] hover:bg-[#0099E5] text-white font-bold text-sm shadow-sm cursor-pointer"
-                  >
-                    <Cpu className="w-4 h-4" />
-                    <span>{lang === 'ar' ? 'افتح صانع التجميعات' : 'Open PC Builder'}</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => onSelectCategory('desktops')}
-                  className="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-sm cursor-pointer"
-                >
-                  {lang === 'ar' ? 'تصفح التجميعات' : 'View Desktops'}
-                </button>
-              </div>
-            </div>
-
-            <div className="w-full max-w-[260px] aspect-[16/10] rounded-2xl bg-white p-3 flex items-center justify-center shrink-0">
-              <img
-                src="/src/assets/images/desktop_tower_studio_1796425694716.jpg"
-                alt="PC Zone Store Bundles"
-                className="w-full h-full object-contain"
-                referrerPolicy="no-referrer"
-              />
-            </div>
-          </div>
-
-          {CATEGORIES.map((cat) => {
-            const catProducts = products.filter((p) => p.category === cat.id);
-            return (
-              <CategoryCarouselRow
-                key={cat.id}
-                categoryId={cat.id}
-                title={lang === 'ar' ? cat.labelAr : cat.labelEn}
-                products={catProducts}
-                lang={lang}
-                wishlistIds={wishlistIds}
-                compareIds={compareIds}
-                onToggleWishlist={onToggleWishlist}
-                onToggleCompare={onToggleCompare}
-                onAddToCart={onAddToCart}
-                onOpenDetail={onOpenDetail}
-                onViewAll={(c) => onSelectCategory(c)}
-              />
+          {(() => {
+            const sections = [...(siteSettings.home_sections || [])].sort(
+              (a, b) => a.sort_order - b.sort_order
             );
-          })}
+            const catList =
+              dynamicCategories.length > 0
+                ? dynamicCategories.filter((c) => c.is_active !== false)
+                : CATEGORIES.map((c, idx) => ({
+                    id: idx + 1,
+                    slug: c.id,
+                    route_path: `/category/${c.id}`,
+                    name_ar: c.labelAr,
+                    name_en: c.labelEn,
+                    image_url: c.image,
+                    filter_category: c.id,
+                    filter_keywords: '',
+                    show_in_nav: true,
+                    is_active: true,
+                    sort_order: idx + 1,
+                  }));
+
+            const renderedSectionCats = new Set<string>();
+
+            return (
+              <>
+                {sections
+                  .filter((s) => s.visible !== false)
+                  .map((sec) => {
+                    if (sec.kind === 'newly_arrived' && newlyArrived.length > 0) {
+                      return (
+                        <section
+                          key={sec.id}
+                          className="rounded-[28px] bg-gradient-to-b from-[#25AAF0] via-[#1CA3EC] to-[#0099E5] pb-6 shadow-md overflow-hidden"
+                        >
+                          <InvertedSectionHeader
+                            title={lang === 'ar' ? sec.title_ar || t.newlyArrived : sec.title_en || t.newlyArrived}
+                            leftSlot={<div className="w-10 hidden sm:block" />}
+                            rightSlot={
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => scrollNewly('prev')}
+                                  aria-label={lang === 'ar' ? 'السابق' : 'Previous'}
+                                  className="w-8 h-8 rounded-full bg-white/30 hover:bg-white/45 text-white flex items-center justify-center cursor-pointer"
+                                >
+                                  {lang === 'ar' ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => scrollNewly('next')}
+                                  aria-label={lang === 'ar' ? 'التالي' : 'Next'}
+                                  className="w-8 h-8 rounded-full bg-white/30 hover:bg-white/45 text-white flex items-center justify-center cursor-pointer"
+                                >
+                                  {lang === 'ar' ? <ChevronLeft className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                                </button>
+                              </div>
+                            }
+                          />
+
+                          <div
+                            ref={newlyScrollRef}
+                            className="px-4 sm:px-6 flex gap-4 overflow-x-auto no-scrollbar scroll-smooth pb-1"
+                          >
+                            {newlyArrived.map((product) => (
+                              <ProductCard
+                                key={`new-${product.id}`}
+                                product={product}
+                                lang={lang}
+                                inWishlist={wishlistIds.includes(product.id)}
+                                inCompare={compareIds.includes(product.id)}
+                                onToggleWishlist={onToggleWishlist}
+                                onToggleCompare={onToggleCompare}
+                                onAddToCart={onAddToCart}
+                                onOpenDetail={onOpenDetail}
+                                className="shrink-0 w-[250px] sm:w-[275px]"
+                              />
+                            ))}
+                          </div>
+                        </section>
+                      );
+                    }
+
+                    if (sec.kind === 'bundles_banner') {
+                      return (
+                        <div
+                          key={sec.id}
+                          className="rounded-3xl overflow-hidden bg-gradient-to-r from-[#091224] via-[#162A45] to-[#0077b6] text-white p-6 sm:p-8 flex flex-col md:flex-row items-center justify-between gap-6 shadow-md"
+                        >
+                          <div className="space-y-2 text-center md:text-start">
+                            <span className="text-xs font-extrabold uppercase tracking-widest text-[#38bdf8]">
+                              BUNDLES · التجميعات
+                            </span>
+                            <h3 className="text-2xl sm:text-3xl font-extrabold">
+                              {lang === 'ar'
+                                ? 'تجميعات PC كاملة مصممة خصيصاً لك'
+                                : 'Ready-to-Ship & Custom PC Bundles'}
+                            </h3>
+                            <p className="text-sm text-sky-100/85 max-w-xl">
+                              {lang === 'ar'
+                                ? 'اختر المعالج وكارت الشاشة والرام والشاشة في دقائق عبر صانع التجميعات أو استعرض التجميعات المختبرة.'
+                                : 'Pick your CPU, GPU, Motherboard, RAM & Monitor in minutes with PC Builder or shop tested bundles.'}
+                            </p>
+                            <div className="pt-2 flex flex-wrap items-center justify-center md:justify-start gap-3">
+                              {onOpenPCBuilder && pcBuilderEnabled && (
+                                <button
+                                  type="button"
+                                  onClick={onOpenPCBuilder}
+                                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#1CA3EC] hover:bg-[#0099E5] text-white font-bold text-sm shadow-sm cursor-pointer"
+                                >
+                                  <Cpu className="w-4 h-4" />
+                                  <span>{lang === 'ar' ? 'افتح صانع التجميعات' : 'Open PC Builder'}</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => onSelectCategory('desktops')}
+                                className="px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-sm cursor-pointer"
+                              >
+                                {lang === 'ar' ? 'تصفح التجميعات' : 'View Desktops'}
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="w-full max-w-[260px] aspect-[16/10] rounded-2xl bg-white p-3 flex items-center justify-center shrink-0">
+                            <img
+                              src="/src/assets/images/desktop_tower_studio_1796425694716.jpg"
+                              alt="PC Zone Store Bundles"
+                              className="w-full h-full object-contain"
+                              referrerPolicy="no-referrer"
+                            />
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    if (sec.kind === 'category_showcase' && sec.category_slug) {
+                      renderedSectionCats.add(sec.category_slug);
+                      const matchedCat = catList.find((c) => c.slug === sec.category_slug);
+                      const catProducts = matchedCat
+                        ? products.filter((p) => productMatchesDynamicCategory(p, matchedCat))
+                        : products.filter((p) => p.category === sec.category_slug);
+                      const sectionTitle =
+                        (lang === 'ar' ? sec.title_ar : sec.title_en) ||
+                        (matchedCat ? (lang === 'ar' ? matchedCat.name_ar : matchedCat.name_en) : sec.category_slug);
+                      const sectionSub = lang === 'ar' ? sec.subtitle_ar : sec.subtitle_en;
+
+                      return (
+                        <CategoryCarouselRow
+                          key={sec.id}
+                          categoryId={sec.category_slug}
+                          title={sectionTitle}
+                          subtitle={sectionSub}
+                          products={catProducts}
+                          lang={lang}
+                          wishlistIds={wishlistIds}
+                          compareIds={compareIds}
+                          onToggleWishlist={onToggleWishlist}
+                          onToggleCompare={onToggleCompare}
+                          onAddToCart={onAddToCart}
+                          onOpenDetail={onOpenDetail}
+                          onViewAll={(c) => onSelectCategory(c)}
+                          layoutStyle={sec.layout_style || 'carousel'}
+                          bannerImageUrl={sec.banner_image_url || matchedCat?.image_url}
+                        />
+                      );
+                    }
+
+                    return null;
+                  })}
+
+                {/* Any dynamic active category added later that wasn't already configured in home_sections */}
+                {catList
+                  .filter((c) => !renderedSectionCats.has(c.slug))
+                  .map((cat) => {
+                    const catProducts = products.filter((p) => productMatchesDynamicCategory(p, cat));
+                    return (
+                      <CategoryCarouselRow
+                        key={cat.slug}
+                        categoryId={cat.slug}
+                        title={lang === 'ar' ? cat.name_ar : cat.name_en}
+                        products={catProducts}
+                        lang={lang}
+                        wishlistIds={wishlistIds}
+                        compareIds={compareIds}
+                        onToggleWishlist={onToggleWishlist}
+                        onToggleCompare={onToggleCompare}
+                        onAddToCart={onAddToCart}
+                        onOpenDetail={onOpenDetail}
+                        onViewAll={(c) => onSelectCategory(c)}
+                      />
+                    );
+                  })}
+              </>
+            );
+          })()}
         </div>
       )}
     </div>

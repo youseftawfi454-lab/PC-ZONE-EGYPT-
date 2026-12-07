@@ -200,6 +200,78 @@ export const SCHEMA_STATEMENTS = [
     sort_order INTEGER NOT NULL DEFAULT 10,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
   )`,
+  `CREATE TABLE IF NOT EXISTS categories (
+    id SERIAL PRIMARY KEY,
+    slug TEXT NOT NULL UNIQUE,
+    route_path TEXT NOT NULL DEFAULT '',
+    name_ar TEXT NOT NULL,
+    name_en TEXT NOT NULL DEFAULT '',
+    image_url TEXT NOT NULL DEFAULT '',
+    filter_category TEXT NOT NULL DEFAULT '',
+    filter_keywords TEXT NOT NULL DEFAULT '',
+    show_in_nav BOOLEAN NOT NULL DEFAULT true,
+    is_active BOOLEAN NOT NULL DEFAULT true,
+    sort_order INTEGER NOT NULL DEFAULT 10,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS brands (
+    id SERIAL PRIMARY KEY,
+    slug TEXT NOT NULL UNIQUE,
+    route_path TEXT NOT NULL DEFAULT '',
+    name_ar TEXT NOT NULL,
+    name_en TEXT NOT NULL DEFAULT '',
+    description_ar TEXT NOT NULL DEFAULT '',
+    description_en TEXT NOT NULL DEFAULT '',
+    logo_url TEXT NOT NULL DEFAULT '',
+    featured_category TEXT NOT NULL DEFAULT 'all',
+    is_active BOOLEAN NOT NULL DEFAULT true,
+    sort_order INTEGER NOT NULL DEFAULT 10,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS site_settings (
+    id INTEGER PRIMARY KEY,
+    config_json TEXT NOT NULL DEFAULT '{}',
+    vapid_public_key TEXT NOT NULL DEFAULT '',
+    vapid_private_key TEXT NOT NULL DEFAULT '',
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS pages (
+    id SERIAL PRIMARY KEY,
+    slug TEXT NOT NULL UNIQUE,
+    title_ar TEXT NOT NULL,
+    title_en TEXT NOT NULL DEFAULT '',
+    blocks_json TEXT NOT NULL DEFAULT '[]',
+    is_published BOOLEAN NOT NULL DEFAULT true,
+    show_in_footer BOOLEAN NOT NULL DEFAULT true,
+    sort_order INTEGER NOT NULL DEFAULT 10,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id SERIAL PRIMARY KEY,
+    endpoint TEXT NOT NULL UNIQUE,
+    p256dh TEXT NOT NULL DEFAULT '',
+    auth TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT 'customer',
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    chat_room_code TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS notifications (
+    id SERIAL PRIMARY KEY,
+    target_role TEXT NOT NULL DEFAULT 'admin_staff',
+    target_user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    target_room_code TEXT NOT NULL DEFAULT '',
+    event_type TEXT NOT NULL DEFAULT 'info',
+    title_ar TEXT NOT NULL,
+    title_en TEXT NOT NULL,
+    body_ar TEXT NOT NULL DEFAULT '',
+    body_en TEXT NOT NULL DEFAULT '',
+    link_url TEXT NOT NULL DEFAULT '/',
+    is_read BOOLEAN NOT NULL DEFAULT false,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  )`,
 ];
 
 let schemaInitialized = false;
@@ -217,6 +289,9 @@ export async function initializeDatabase(): Promise<void> {
   })();
   try {
     await initPromise;
+  } catch (err) {
+    schemaInitialized = false;
+    throw err;
   } finally {
     initPromise = null;
   }

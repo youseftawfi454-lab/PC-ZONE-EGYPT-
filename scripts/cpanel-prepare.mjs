@@ -9,6 +9,7 @@ const distDir = path.join(rootDir, 'dist');
 const REQUIRED_FILES = [
   'index.html',
   'sw.js',
+  'push-sw.js',
   'registerSW.js',
   'manifest.webmanifest',
   'pwa-192x192.png',
@@ -21,7 +22,9 @@ const REQUIRED_FILES = [
 const REQUIRED_DIRS = ['assets', 'brands', 'src/assets/images'];
 
 function ensureDir(dirPath) {
-  fs.mkdirSync(dirPath, { recursive: true });
+  if (!fs.existsSync(dirPath)) {
+    fs.mkdirSync(dirPath, { recursive: true });
+  }
 }
 
 function verifyAndPrepareDist() {
@@ -33,16 +36,14 @@ function verifyAndPrepareDist() {
   ensureDir(path.join(rootDir, 'public/uploads/products'));
   ensureDir(path.join(rootDir, 'public/uploads/payments'));
 
-  // Ensure .htaccess exists in dist/
+  // Always sync .htaccess into dist/.htaccess cleanly
   const distHtaccess = path.join(distDir, '.htaccess');
   const publicHtaccess = path.join(rootDir, 'public/.htaccess');
   const rootHtaccess = path.join(rootDir, '.htaccess');
-  if (!fs.existsSync(distHtaccess)) {
-    if (fs.existsSync(publicHtaccess)) {
-      fs.copyFileSync(publicHtaccess, distHtaccess);
-    } else if (fs.existsSync(rootHtaccess)) {
-      fs.copyFileSync(rootHtaccess, distHtaccess);
-    }
+  if (fs.existsSync(publicHtaccess)) {
+    fs.copyFileSync(publicHtaccess, distHtaccess);
+  } else if (fs.existsSync(rootHtaccess)) {
+    fs.copyFileSync(rootHtaccess, distHtaccess);
   }
 
   for (const rel of REQUIRED_FILES) {
@@ -50,6 +51,12 @@ function verifyAndPrepareDist() {
     if (!fs.existsSync(full)) {
       throw new Error(`Missing required build artifact in dist/: ${rel}`);
     }
+  }
+
+  // Ensure built dist/index.html references compiled /assets/ bundles and never raw /src/main.tsx
+  const distIndexHtml = fs.readFileSync(path.join(distDir, 'index.html'), 'utf8');
+  if (!distIndexHtml.includes('/assets/') || distIndexHtml.includes('/src/main.tsx')) {
+    throw new Error('dist/index.html must reference compiled /assets/ bundles and not /src/main.tsx.');
   }
 
   for (const rel of REQUIRED_DIRS) {
@@ -85,7 +92,12 @@ function verifyAndPrepareDist() {
     throw new Error('Missing compiled server.mjs bundle. Run "npm run build" to generate it.');
   }
 
-  console.log('✓ Verified dist/ production build, server.mjs, app.js, PWA (sw.js + manifest), and .htaccess');
+  const serverBundleHead = fs.readFileSync(serverMjsPath, 'utf8').slice(0, 6000);
+  if (/from\s+["'](vite|esbuild|lightningcss)["']/.test(serverBundleHead)) {
+    throw new Error('server.mjs contains a static dev-only dependency import (vite/esbuild/lightningcss).');
+  }
+
+  console.log('✓ Verified dist/ production build, clean index.html, server.mjs, app.js, PWA, and .htaccess');
 }
 
 function resolvePublicHtmlTarget() {
@@ -132,9 +144,24 @@ function syncDistToPublicHtml(targetDir) {
   console.log(`✓ Synced dist/ -> ${targetDir} (preserved uploads/, .well-known/, cgi-bin/)`);
 }
 
+function touchPassengerRestart() {
+  try {
+    const tmpDir = path.join(rootDir, 'tmp');
+    ensureDir(tmpDir);
+    const restartFile = path.join(tmpDir, 'restart.txt');
+    fs.writeFileSync(restartFile, `${new Date().toISOString()}\n`);
+    console.log('✓ Touched tmp/restart.txt for Phusion Passenger');
+  } catch (err) {
+    console.warn('Note: could not touch tmp/restart.txt:', err?.message || err);
+  }
+}
+
 verifyAndPrepareDist();
 
 if (process.argv.includes('--sync-public-html')) {
   const targetDir = resolvePublicHtmlTarget();
   syncDistToPublicHtml(targetDir);
+  touchPassengerRestart();
+} else if (process.argv.includes('--touch-restart')) {
+  touchPassengerRestart();
 }

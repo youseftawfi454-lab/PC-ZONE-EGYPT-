@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 // src/server/routes.ts
 import express from "express";
 import bcrypt2 from "bcryptjs";
-import crypto2 from "node:crypto";
+import crypto3 from "node:crypto";
 import fs2 from "node:fs";
 import path2 from "node:path";
 import multer from "multer";
@@ -188,6 +188,78 @@ var SCHEMA_STATEMENTS = [
     is_active BOOLEAN NOT NULL DEFAULT true,
     sort_order INTEGER NOT NULL DEFAULT 10,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS categories (
+    id SERIAL PRIMARY KEY,
+    slug TEXT NOT NULL UNIQUE,
+    route_path TEXT NOT NULL DEFAULT '',
+    name_ar TEXT NOT NULL,
+    name_en TEXT NOT NULL DEFAULT '',
+    image_url TEXT NOT NULL DEFAULT '',
+    filter_category TEXT NOT NULL DEFAULT '',
+    filter_keywords TEXT NOT NULL DEFAULT '',
+    show_in_nav BOOLEAN NOT NULL DEFAULT true,
+    is_active BOOLEAN NOT NULL DEFAULT true,
+    sort_order INTEGER NOT NULL DEFAULT 10,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS brands (
+    id SERIAL PRIMARY KEY,
+    slug TEXT NOT NULL UNIQUE,
+    route_path TEXT NOT NULL DEFAULT '',
+    name_ar TEXT NOT NULL,
+    name_en TEXT NOT NULL DEFAULT '',
+    description_ar TEXT NOT NULL DEFAULT '',
+    description_en TEXT NOT NULL DEFAULT '',
+    logo_url TEXT NOT NULL DEFAULT '',
+    featured_category TEXT NOT NULL DEFAULT 'all',
+    is_active BOOLEAN NOT NULL DEFAULT true,
+    sort_order INTEGER NOT NULL DEFAULT 10,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS site_settings (
+    id INTEGER PRIMARY KEY,
+    config_json TEXT NOT NULL DEFAULT '{}',
+    vapid_public_key TEXT NOT NULL DEFAULT '',
+    vapid_private_key TEXT NOT NULL DEFAULT '',
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS pages (
+    id SERIAL PRIMARY KEY,
+    slug TEXT NOT NULL UNIQUE,
+    title_ar TEXT NOT NULL,
+    title_en TEXT NOT NULL DEFAULT '',
+    blocks_json TEXT NOT NULL DEFAULT '[]',
+    is_published BOOLEAN NOT NULL DEFAULT true,
+    show_in_footer BOOLEAN NOT NULL DEFAULT true,
+    sort_order INTEGER NOT NULL DEFAULT 10,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id SERIAL PRIMARY KEY,
+    endpoint TEXT NOT NULL UNIQUE,
+    p256dh TEXT NOT NULL DEFAULT '',
+    auth TEXT NOT NULL DEFAULT '',
+    role TEXT NOT NULL DEFAULT 'customer',
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    chat_room_code TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS notifications (
+    id SERIAL PRIMARY KEY,
+    target_role TEXT NOT NULL DEFAULT 'admin_staff',
+    target_user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    target_room_code TEXT NOT NULL DEFAULT '',
+    event_type TEXT NOT NULL DEFAULT 'info',
+    title_ar TEXT NOT NULL,
+    title_en TEXT NOT NULL,
+    body_ar TEXT NOT NULL DEFAULT '',
+    body_en TEXT NOT NULL DEFAULT '',
+    link_url TEXT NOT NULL DEFAULT '/',
+    is_read BOOLEAN NOT NULL DEFAULT false,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
   )`
 ];
 var schemaInitialized = false;
@@ -204,6 +276,9 @@ async function initializeDatabase() {
   })();
   try {
     await initPromise;
+  } catch (err) {
+    schemaInitialized = false;
+    throw err;
   } finally {
     initPromise = null;
   }
@@ -410,6 +485,146 @@ function estimateHardwareBenchmark(input) {
     productivity_score,
     performance_tier: getTierFromScore(benchmark_score)
   };
+}
+
+// src/shared/siteConfig.ts
+var DEFAULT_NAV_ITEMS = [
+  { id: "nav-pc-builder", type: "pc_builder", target: "pc-builder", label_ar: "\u0635\u0627\u0646\u0639 \u0627\u0644\u062A\u062C\u0645\u064A\u0639\u0627\u062A", label_en: "Build Your PC", visible: true, sort_order: 1 },
+  { id: "nav-desktops", type: "category", target: "desktops", label_ar: "\u0627\u0644\u062A\u062C\u0645\u064A\u0639\u0627\u062A \u0627\u0644\u062C\u0627\u0647\u0632\u0629", label_en: "PC Bundles", visible: true, sort_order: 2 },
+  { id: "nav-laptops", type: "category", target: "laptops", label_ar: "\u0627\u0644\u0644\u0627\u0628\u062A\u0648\u0628", label_en: "Laptops", visible: true, sort_order: 3 },
+  { id: "nav-hardware", type: "category", target: "hardware", label_ar: "\u0645\u0643\u0648\u0646\u0627\u062A \u0627\u0644\u0647\u0627\u0631\u062F\u0648\u064A\u0631", label_en: "Hardware Components", visible: true, sort_order: 4 },
+  { id: "nav-vga", type: "category", target: "vga", label_ar: "\u0643\u0631\u0648\u062A \u0627\u0644\u0634\u0627\u0634\u0629", label_en: "Graphics Cards", visible: true, sort_order: 5 },
+  { id: "nav-monitors", type: "category", target: "monitors", label_ar: "\u0627\u0644\u0634\u0627\u0634\u0627\u062A", label_en: "Monitors", visible: true, sort_order: 6 },
+  { id: "nav-accessories", type: "category", target: "accessories", label_ar: "\u0627\u0644\u0625\u0643\u0633\u0633\u0648\u0627\u0631\u0627\u062A", label_en: "Accessories", visible: true, sort_order: 7 }
+];
+var DEFAULT_HOME_SECTIONS = [
+  { id: "sec-hero", kind: "hero_slider", title_ar: "\u0633\u0644\u0627\u064A\u062F\u0631 \u0627\u0644\u0639\u0631\u0648\u0636 \u0627\u0644\u0631\u0626\u064A\u0633\u064A", title_en: "Main Hero Slider", visible: true, sort_order: 1 },
+  { id: "sec-promo", kind: "promo_cards", title_ar: "\u0628\u0637\u0627\u0642\u0627\u062A \u0627\u0644\u0639\u0631\u0648\u0636 \u0627\u0644\u0633\u0631\u064A\u0639\u0629 (4 \u0628\u0637\u0627\u0642\u0627\u062A)", title_en: "Promo Highlight Cards", visible: true, sort_order: 2 },
+  { id: "sec-cats", kind: "categories_carousel", title_ar: "\u0634\u0631\u064A\u0637 \u0627\u0644\u062A\u0635\u0646\u064A\u0641\u0627\u062A", title_en: "Shop by Category Strip", visible: true, sort_order: 3 },
+  { id: "sec-builder", kind: "pc_builder_section", title_ar: "\u0642\u0633\u0645 \u0627\u0628\u0646\u0650 \u062A\u062C\u0645\u064A\u0639\u062A\u0643", title_en: "Build Your PC Banner", visible: true, sort_order: 4 },
+  { id: "sec-new", kind: "newly_arrived", title_ar: "\u0648\u0635\u0644 \u062D\u062F\u064A\u062B\u0627\u064B", title_en: "Newly Arrived", visible: true, sort_order: 5 },
+  { id: "sec-bundles", kind: "bundles_banner", title_ar: "\u0628\u0646\u0631 \u0627\u0644\u062A\u062C\u0645\u064A\u0639\u0627\u062A \u0627\u0644\u0627\u062D\u062A\u0631\u0627\u0641\u064A\u0629", title_en: "PC Bundles Spotlight", visible: true, sort_order: 6 },
+  {
+    id: "sec-vga-style3",
+    kind: "category_showcase",
+    title_ar: "\u0643\u0631\u0648\u062A \u0627\u0644\u0634\u0627\u0634\u0629 \u0627\u0644\u0627\u062D\u062A\u0631\u0627\u0641\u064A\u0629 (RTX / Radeon)",
+    title_en: "Graphics Cards (VGA)",
+    subtitle_ar: "\u0623\u0642\u0648\u0649 \u0643\u0631\u0648\u062A \u0627\u0644\u0634\u0627\u0634\u0629 \u0644\u0644\u0623\u0644\u0639\u0627\u0628 \u0648\u0627\u0644\u0645\u0648\u0646\u062A\u0627\u062C \u0648\u0627\u0644\u0630\u0643\u0627\u0621 \u0627\u0644\u0627\u0635\u0637\u0646\u0627\u0639\u064A",
+    subtitle_en: "Top NVIDIA RTX & AMD Radeon graphics cards",
+    category_slug: "vga",
+    layout_style: "style_3_banner",
+    banner_image_url: "/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg",
+    visible: true,
+    sort_order: 7
+  },
+  {
+    id: "sec-laptops",
+    kind: "category_showcase",
+    title_ar: "\u0623\u062C\u0647\u0632\u0629 \u0627\u0644\u0644\u0627\u0628\u062A\u0648\u0628",
+    title_en: "Laptops",
+    category_slug: "laptops",
+    layout_style: "carousel",
+    visible: true,
+    sort_order: 8
+  },
+  {
+    id: "sec-desktops",
+    kind: "category_showcase",
+    title_ar: "\u062A\u062C\u0645\u064A\u0639\u0627\u062A \u0627\u0644\u062F\u064A\u0633\u0643\u062A\u0648\u0628",
+    title_en: "Desktop PCs & Bundles",
+    category_slug: "desktops",
+    layout_style: "carousel",
+    visible: true,
+    sort_order: 9
+  },
+  {
+    id: "sec-workstations",
+    kind: "category_showcase",
+    title_ar: "\u0623\u062C\u0647\u0632\u0629 \u0627\u0644\u0648\u0631\u0643\u0633\u062A\u064A\u0634\u0646",
+    title_en: "Workstations",
+    category_slug: "workstations",
+    layout_style: "carousel",
+    visible: true,
+    sort_order: 10
+  },
+  {
+    id: "sec-monitors",
+    kind: "category_showcase",
+    title_ar: "\u0627\u0644\u0634\u0627\u0634\u0627\u062A",
+    title_en: "Monitors",
+    category_slug: "monitors",
+    layout_style: "carousel",
+    visible: true,
+    sort_order: 11
+  },
+  {
+    id: "sec-hardware",
+    kind: "category_showcase",
+    title_ar: "\u0645\u0643\u0648\u0646\u0627\u062A \u0627\u0644\u0647\u0627\u0631\u062F\u0648\u064A\u0631",
+    title_en: "PC Hardware & Storage",
+    category_slug: "hardware",
+    layout_style: "carousel",
+    visible: true,
+    sort_order: 12
+  },
+  {
+    id: "sec-accessories",
+    kind: "category_showcase",
+    title_ar: "\u0627\u0644\u0625\u0643\u0633\u0633\u0648\u0627\u0631\u0627\u062A",
+    title_en: "Accessories",
+    category_slug: "accessories",
+    layout_style: "carousel",
+    visible: true,
+    sort_order: 13
+  },
+  { id: "sec-why", kind: "why_choose", title_ar: "\u0644\u0645\u0627\u0630\u0627 \u062A\u062E\u062A\u0627\u0631\u0646\u0627", title_en: "Why Choose Us", visible: true, sort_order: 14 },
+  { id: "sec-brands", kind: "brands_strip", title_ar: "\u062A\u0633\u0648\u0642 \u062D\u0633\u0628 \u0627\u0644\u0639\u0644\u0627\u0645\u0629 \u0627\u0644\u062A\u062C\u0627\u0631\u064A\u0629", title_en: "Shop by Brand", visible: true, sort_order: 15 },
+  { id: "sec-news", kind: "newsletter", title_ar: "\u0627\u0644\u0646\u0634\u0631\u0629 \u0627\u0644\u0628\u0631\u064A\u062F\u064A\u0629 \u0648\u0627\u0644\u0648\u0627\u062A\u0633\u0627\u0628", title_en: "Newsletter Subscription", visible: true, sort_order: 16 }
+];
+var DEFAULT_SITE_SETTINGS = {
+  store_name_ar: "\u0628\u064A \u0633\u064A \u0632\u0648\u0646 \u0633\u062A\u0648\u0631",
+  store_name_en: "PC Zone Store",
+  tagline_ar: "\u0645\u062A\u062C\u0631 \u0627\u0644\u0643\u0645\u0628\u064A\u0648\u062A\u0631 \u0648\u0627\u0644\u0644\u0627\u0628\u062A\u0648\u0628 \u0648\u0627\u0644\u0647\u0627\u0631\u062F\u0648\u064A\u0631 \u0627\u0644\u0627\u062D\u062A\u0631\u0627\u0641\u064A \u0641\u064A \u0645\u0635\u0631",
+  tagline_en: "Your Trusted Destination for Custom PCs, Laptops & Pro Hardware in Egypt",
+  primary_color: "#162A45",
+  accent_color: "#1CA3EC",
+  secondary_color: "#1D3557",
+  logo_desktop_light: "",
+  logo_desktop_dark: "",
+  logo_mobile_light: "",
+  logo_mobile_dark: "",
+  seo_title_ar: "PC Zone Store \u2014 \u0645\u062A\u062C\u0631 \u0627\u0644\u0643\u0645\u0628\u064A\u0648\u062A\u0631 \u0648\u0627\u0644\u0644\u0627\u0628\u062A\u0648\u0628 \u0648\u0627\u0644\u0647\u0627\u0631\u062F\u0648\u064A\u0631",
+  seo_title_en: "PC Zone Store \u2014 PC, Laptops & Hardware",
+  seo_description_ar: "\u062A\u0633\u0648\u0651\u0642 \u0623\u062C\u0647\u0632\u0629 \u0627\u0644\u0644\u0627\u0628\u062A\u0648\u0628\u060C \u0627\u0644\u062A\u062C\u0645\u064A\u0639\u0627\u062A \u0627\u0644\u0627\u062D\u062A\u0631\u0627\u0641\u064A\u0629\u060C \u0643\u0631\u0648\u062A \u0627\u0644\u0634\u0627\u0634\u0629\u060C \u0627\u0644\u0634\u0627\u0634\u0627\u062A \u0648\u0642\u0637\u0639 \u0627\u0644\u0647\u0627\u0631\u062F\u0648\u064A\u0631 \u0628\u0623\u0641\u0636\u0644 \u0633\u0639\u0631 \u0641\u064A \u0645\u0635\u0631 \u0645\u0639 \u0636\u0645\u0627\u0646 \u062D\u0642\u064A\u0642\u064A.",
+  seo_description_en: "Shop gaming & business laptops, custom PC builds, workstations, monitors, and hardware at PC Zone Store with fast Egypt delivery.",
+  seo_keywords: "PC Zone Store, Gaming PC, RTX, Laptops, Monitors, Hardware, Egypt",
+  contact_phone: "+20 100 000 0000",
+  contact_email: "support@pczonestore.com",
+  contact_address_ar: "\u0627\u0644\u0642\u0627\u0647\u0631\u0629 \u2014 \u062C\u0645\u0647\u0648\u0631\u064A\u0629 \u0645\u0635\u0631 \u0627\u0644\u0639\u0631\u0628\u064A\u0629",
+  contact_address_en: "Cairo, Egypt \u2014 Nationwide Delivery",
+  whatsapp_number: "201000000000",
+  facebook_url: "https://facebook.com",
+  telegram_url: "https://t.me",
+  youtube_url: "https://youtube.com",
+  instagram_url: "https://instagram.com",
+  store_activity: "full_pc_store",
+  pc_builder_enabled: true,
+  nav_items: DEFAULT_NAV_ITEMS,
+  home_sections: DEFAULT_HOME_SECTIONS
+};
+function normalizeCategorySlug(raw) {
+  const cleaned = String(raw || "").trim().toLowerCase().replace(/^https?:\/\/[^/]+/, "").replace(/^\/?category\//, "").replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
+  const slug = cleaned || "category-item";
+  return { slug, routePath: `/category/${slug}` };
+}
+function normalizeBrandSlug(raw) {
+  const cleaned = String(raw || "").trim().toLowerCase().replace(/^https?:\/\/[^/]+/, "").replace(/^\/?mark\//, "").replace(/^\/?brand\//, "").replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
+  const slug = cleaned || "brand-item";
+  return { slug, routePath: `/mark/${slug}` };
+}
+function normalizePageSlug(raw) {
+  const cleaned = String(raw || "").trim().toLowerCase().replace(/^https?:\/\/[^/]+/, "").replace(/^\/?page\//, "").replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
+  return cleaned || "custom-page";
 }
 
 // src/server/seed.ts
@@ -707,6 +922,258 @@ var SEED_PRODUCTS = [
     ram_gb: 0,
     storage_gb: 0,
     refresh_hz: 0
+  },
+  {
+    sku: "CPU-INTEL-14400F",
+    name_en: "Intel Core i5-14400F 10-Core Desktop Processor LGA1700 (Supports DDR5 & DDR4)",
+    name_ar: "\u0645\u0639\u0627\u0644\u062C Intel Core i5-14400F \u0644\u0644\u062F\u064A\u0633\u0643\u062A\u0648\u0628 LGA1700 (\u064A\u062F\u0639\u0645 DDR5 \u0648 DDR4)",
+    specs_en: "Intel Core i5-14400F \xB7 10 Cores / 16 Threads \xB7 LGA1700 \xB7 DDR5 / DDR4 Support",
+    specs_ar: "\u0645\u0639\u0627\u0644\u062C \u0627\u0646\u062A\u0644 \u0627\u0644\u062C\u064A\u0644 14 \xB7 10 \u0623\u0646\u0648\u064A\u0629 \xB7 \u0633\u0648\u0643\u064A\u062A LGA1700 \xB7 \u064A\u062F\u0639\u0645 \u0631\u0627\u0645 DDR5 \u0648 DDR4",
+    category: "hardware",
+    brand: "Intel",
+    condition: "New",
+    model_tag: "14400F",
+    price_egp: 9450,
+    in_stock: true,
+    customizable: false,
+    image_url: "/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg",
+    featured: false,
+    cpu: "Intel Core i5-14400F",
+    gpu: "",
+    ram_gb: 0,
+    storage_gb: 0,
+    refresh_hz: 0
+  },
+  {
+    sku: "CPU-AMD-R5-5600",
+    name_en: "AMD Ryzen 5 5600 6-Core Desktop Processor AM4 DDR4",
+    name_ar: "\u0645\u0639\u0627\u0644\u062C AMD Ryzen 5 5600 \u0644\u0644\u062F\u064A\u0633\u0643\u062A\u0648\u0628 \u0633\u0648\u0643\u064A\u062A AM4 DDR4",
+    specs_en: "AMD Ryzen 5 5600 \xB7 6 Cores / 12 Threads \xB7 Up to 4.4GHz \xB7 AM4 DDR4",
+    specs_ar: "\u0645\u0639\u0627\u0644\u062C \u0631\u0627\u064A\u0632\u0646 5 5600 \xB7 6 \u0623\u0646\u0648\u064A\u0629 / 12 \u0645\u0633\u0627\u0631 \xB7 \u0645\u0646\u0635\u0629 AM4 DDR4",
+    category: "hardware",
+    brand: "AMD",
+    condition: "New",
+    model_tag: "R5-5600",
+    price_egp: 6850,
+    in_stock: true,
+    customizable: false,
+    image_url: "/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg",
+    featured: false,
+    cpu: "AMD Ryzen 5 5600",
+    gpu: "",
+    ram_gb: 0,
+    storage_gb: 0,
+    refresh_hz: 0
+  },
+  {
+    sku: "MB-MSI-B760M-DDR5",
+    name_en: "MSI PRO B760M-A WIFI Intel LGA1700 DDR5 Motherboard",
+    name_ar: "\u0644\u0648\u062D\u0629 \u0623\u0645 MSI PRO B760M-A WIFI \u0627\u0646\u062A\u0644 LGA1700 \u0631\u0627\u0645 DDR5",
+    specs_en: "Intel LGA1700 \xB7 4x DDR5 Slots \xB7 PCIe 4.0 \xB7 Dual M.2 NVMe \xB7 Wi-Fi 6E",
+    specs_ar: "\u0644\u0648\u062D\u0629 \u0623\u0645 \u0627\u0646\u062A\u0644 LGA1700 \xB7 4 \u0633\u0644\u0648\u062A DDR5 \xB7 \u0645\u0646\u0641\u0630\u064A\u0646 NVMe \u0648\u0648\u0627\u064A \u0641\u0627\u064A 6E",
+    category: "hardware",
+    brand: "MSI",
+    condition: "New",
+    model_tag: "B760M-A-DDR5",
+    price_egp: 8650,
+    in_stock: true,
+    customizable: false,
+    image_url: "/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg",
+    featured: false,
+    cpu: "Intel LGA1700 B760 DDR5",
+    gpu: "",
+    ram_gb: 0,
+    storage_gb: 0,
+    refresh_hz: 0
+  },
+  {
+    sku: "MB-ASUS-B550M-DDR4",
+    name_en: "ASUS PRIME B550M-K AMD AM4 DDR4 Motherboard",
+    name_ar: "\u0644\u0648\u062D\u0629 \u0623\u0645 ASUS PRIME B550M-K AMD AM4 \u0631\u0627\u0645 DDR4",
+    specs_en: "AMD AM4 \xB7 DDR4 Support \xB7 Dual M.2 \xB7 PCIe 4.0 \xB7 Micro-ATX Motherboard",
+    specs_ar: "\u0644\u0648\u062D\u0629 \u0623\u0645 AMD AM4 \xB7 \u062A\u062F\u0639\u0645 \u0631\u0627\u0645 DDR4 \xB7 \u0645\u0646\u0641\u0630\u064A\u0646 M.2",
+    category: "hardware",
+    brand: "ASUS",
+    condition: "New",
+    model_tag: "B550M-K",
+    price_egp: 5400,
+    in_stock: true,
+    customizable: false,
+    image_url: "/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg",
+    featured: false,
+    cpu: "AMD AM4 B550 DDR4",
+    gpu: "",
+    ram_gb: 0,
+    storage_gb: 0,
+    refresh_hz: 0
+  },
+  {
+    sku: "MB-H81-DDR3",
+    name_en: "MSI H81M-P33 Intel LGA1150 DDR3 Budget Motherboard",
+    name_ar: "\u0644\u0648\u062D\u0629 \u0623\u0645 \u0627\u0642\u062A\u0635\u0627\u062F\u064A\u0629 MSI H81M-P33 \u0627\u0646\u062A\u0644 LGA1150 \u0631\u0627\u0645 DDR3",
+    specs_en: "Intel LGA1150 \xB7 2x DDR3 Slots \xB7 SATA III \xB7 USB 3.0 Motherboard",
+    specs_ar: "\u0644\u0648\u062D\u0629 \u0623\u0645 \u0627\u0642\u062A\u0635\u0627\u062F\u064A\u0629 \u0627\u0646\u062A\u0644 \xB7 \u062A\u062F\u0639\u0645 \u0631\u0627\u0645 DDR3",
+    category: "hardware",
+    brand: "MSI",
+    condition: "Used",
+    model_tag: "H81M-DDR3",
+    price_egp: 2250,
+    in_stock: true,
+    customizable: false,
+    image_url: "/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg",
+    featured: false,
+    cpu: "Intel LGA1150 H81 DDR3",
+    gpu: "",
+    ram_gb: 0,
+    storage_gb: 0,
+    refresh_hz: 0
+  },
+  {
+    sku: "RAM-LEXAR-16GB-DDR5",
+    name_en: "Lexar THOR 16GB (1x16GB) DDR5 5600MHz Desktop RAM Memory",
+    name_ar: "\u0631\u0627\u0645 \u0643\u0645\u0628\u064A\u0648\u062A\u0631 Lexar THOR 16GB DDR5 5600MHz",
+    specs_en: "16GB DDR5 Desktop Memory \xB7 5600MHz \xB7 Aluminum Heatsink \xB7 UDIMM",
+    specs_ar: "\u0631\u0627\u0645 16 \u062C\u064A\u062C\u0627 DDR5 \u0644\u0644\u062F\u064A\u0633\u0643\u062A\u0648\u0628 \u0628\u0633\u0631\u0639\u0629 5600MHz \u0645\u0639 \u0645\u0634\u062A\u062A \u062D\u0631\u0627\u0631\u064A",
+    category: "hardware",
+    brand: "Lexar",
+    condition: "New",
+    model_tag: "DDR5-16G",
+    price_egp: 3150,
+    in_stock: true,
+    customizable: false,
+    image_url: "/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg",
+    featured: false,
+    cpu: "DDR5 5600MHz",
+    gpu: "",
+    ram_gb: 16,
+    storage_gb: 0,
+    refresh_hz: 0
+  },
+  {
+    sku: "RAM-KINGSTON-16GB-DDR4",
+    name_en: "Kingston FURY Beast 16GB DDR4 3200MHz Desktop RAM Memory",
+    name_ar: "\u0631\u0627\u0645 \u0643\u0645\u0628\u064A\u0648\u062A\u0631 Kingston FURY Beast 16GB DDR4 3200MHz",
+    specs_en: "16GB DDR4 Desktop Memory \xB7 3200MHz \xB7 CL16 \xB7 Intel XMP & AMD Ryzen Ready",
+    specs_ar: "\u0631\u0627\u0645 16 \u062C\u064A\u062C\u0627 DDR4 \u0644\u0644\u062F\u064A\u0633\u0643\u062A\u0648\u0628 \u0628\u0633\u0631\u0639\u0629 3200MHz",
+    category: "hardware",
+    brand: "Kingston",
+    condition: "New",
+    model_tag: "DDR4-16G",
+    price_egp: 2150,
+    in_stock: true,
+    customizable: false,
+    image_url: "/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg",
+    featured: false,
+    cpu: "DDR4 3200MHz",
+    gpu: "",
+    ram_gb: 16,
+    storage_gb: 0,
+    refresh_hz: 0
+  },
+  {
+    sku: "RAM-KINGSTON-8GB-DDR3",
+    name_en: "Kingston ValueRAM 8GB DDR3 1600MHz Desktop Memory RAM",
+    name_ar: "\u0631\u0627\u0645 \u0643\u0645\u0628\u064A\u0648\u062A\u0631 Kingston 8GB DDR3 1600MHz",
+    specs_en: "8GB DDR3 Desktop RAM \xB7 1600MHz \xB7 UDIMM",
+    specs_ar: "\u0631\u0627\u0645 8 \u062C\u064A\u062C\u0627 DDR3 \u0644\u0644\u0623\u062C\u0647\u0632\u0629 \u0627\u0644\u0645\u0643\u062A\u0628\u064A\u0629",
+    category: "hardware",
+    brand: "Kingston",
+    condition: "Used",
+    model_tag: "DDR3-8G",
+    price_egp: 750,
+    in_stock: true,
+    customizable: false,
+    image_url: "/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg",
+    featured: false,
+    cpu: "DDR3 1600MHz",
+    gpu: "",
+    ram_gb: 8,
+    storage_gb: 0,
+    refresh_hz: 0
+  },
+  {
+    sku: "GPU-MSI-RTX3060-12G",
+    name_en: "MSI GeForce RTX 3060 VENTUS 2X 12GB GDDR6 Graphics Card",
+    name_ar: "\u0643\u0627\u0631\u062A \u0634\u0627\u0634\u0629 MSI GeForce RTX 3060 VENTUS 2X 12GB GDDR6",
+    specs_en: "NVIDIA RTX 3060 \xB7 12GB GDDR6 \xB7 Dual Fan \xB7 PCIe 4.0 Graphics Card",
+    specs_ar: "\u0643\u0627\u0631\u062A \u0634\u0627\u0634\u0629 RTX 3060 \xB7 \u0630\u0627\u0643\u0631\u0629 12 \u062C\u064A\u062C\u0627 GDDR6 \xB7 \u062A\u0628\u0631\u064A\u062F \u062B\u0646\u0627\u0626\u064A",
+    category: "hardware",
+    brand: "MSI",
+    condition: "New",
+    model_tag: "RTX-3060-12G",
+    price_egp: 14900,
+    in_stock: true,
+    customizable: false,
+    image_url: "/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg",
+    featured: true,
+    cpu: "PCIe 4.0",
+    gpu: "NVIDIA RTX 3060 12GB",
+    ram_gb: 12,
+    storage_gb: 0,
+    refresh_hz: 0
+  },
+  {
+    sku: "SSD-WD-1TB-NVME",
+    name_en: "Western Digital WD Blue SN580 1TB M.2 NVMe PCIe 4.0 SSD",
+    name_ar: "\u0647\u0627\u0631\u062F WD Blue SN580 \u0645\u0633\u0627\u062D\u0629 1 \u062A\u064A\u0631\u0627 M.2 NVMe \u0641\u0627\u0626\u0642 \u0627\u0644\u0633\u0631\u0639\u0629",
+    specs_en: "1TB NVMe M.2 2280 \xB7 PCIe Gen4 \xB7 Up to 4150MB/s Read",
+    specs_ar: "\u0647\u0627\u0631\u062F 1 \u062A\u064A\u0631\u0627 M.2 NVMe \u0633\u0631\u0639\u0629 \u062D\u062A\u0649 4150MB/s",
+    category: "hardware",
+    brand: "Western Digital",
+    condition: "New",
+    model_tag: "SN580-1TB",
+    price_egp: 3450,
+    in_stock: true,
+    customizable: false,
+    image_url: "/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg",
+    featured: false,
+    cpu: "PCIe 4.0 NVMe",
+    gpu: "",
+    ram_gb: 0,
+    storage_gb: 1024,
+    refresh_hz: 0
+  },
+  {
+    sku: "PSU-MSI-650W",
+    name_en: "MSI MAG A650BN 650W 80+ Bronze Power Supply Unit (PSU)",
+    name_ar: "\u0628\u0627\u0648\u0631 \u0633\u0628\u0644\u0627\u064A MSI MAG A650BN \u0628\u0642\u062F\u0631\u0629 650W \u0645\u0639\u062A\u0645\u062F 80+ Bronze",
+    specs_en: "650W Real Wattage \xB7 80 Plus Bronze Certified \xB7 Active PFC \xB7 120mm Low-Noise Fan",
+    specs_ar: "\u0628\u0627\u0648\u0631 \u0633\u0628\u0644\u0627\u064A 650 \u0648\u0627\u062A \u0641\u0639\u0644\u064A \xB7 \u0643\u0641\u0627\u0621\u0629 80+ \u0628\u0631\u0648\u0646\u0632 \xB7 \u0645\u0631\u0648\u062D\u0629 \u0647\u0627\u062F\u0626\u0629",
+    category: "hardware",
+    brand: "MSI",
+    condition: "New",
+    model_tag: "A650BN",
+    price_egp: 3100,
+    in_stock: true,
+    customizable: false,
+    image_url: "/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg",
+    featured: false,
+    cpu: "650W 80+ Bronze",
+    gpu: "",
+    ram_gb: 0,
+    storage_gb: 0,
+    refresh_hz: 0
+  },
+  {
+    sku: "CASE-PCZ-ATX-RGB",
+    name_en: "MSI MAG FORGE 112R Tempered Glass Mid-Tower Gaming PC Case (4x ARGB Fans)",
+    name_ar: "\u0643\u064A\u0633\u0629 \u0643\u0645\u0628\u064A\u0648\u062A\u0631 \u0642\u064A\u0645\u0646\u062C MSI MAG FORGE 112R \u0632\u062C\u0627\u062C \u0645\u0642\u0648\u0649 + 4 \u0645\u0631\u0627\u0648\u062D ARGB",
+    specs_en: "Mid-Tower ATX / Micro-ATX Chassis \xB7 4x ARGB Cooling Fans \xB7 Mesh Airflow Front",
+    specs_ar: "\u0643\u064A\u0633\u0629 Mid-Tower \u062A\u062F\u0639\u0645 ATX \u0648 mATX \xB7 4 \u0645\u0631\u0627\u0648\u062D ARGB \xB7 \u062A\u0647\u0648\u064A\u0629 \u0645\u0645\u062A\u0627\u0632\u0629",
+    category: "hardware",
+    brand: "MSI",
+    condition: "New",
+    model_tag: "FORGE-112R",
+    price_egp: 3650,
+    in_stock: true,
+    customizable: false,
+    image_url: "/src/assets/images/desktop_tower_studio_1796425694716.jpg",
+    featured: false,
+    cpu: "ATX Mid-Tower Case",
+    gpu: "",
+    ram_gb: 0,
+    storage_gb: 0,
+    refresh_hz: 0
   }
 ];
 var seeded = false;
@@ -946,6 +1413,230 @@ async function runSeedDatabase() {
           m.is_active,
           m.sort_order
         ]
+      );
+    }
+  }
+  const existingCats = await pool.query("SELECT COUNT(*) AS count FROM categories");
+  if (Number(existingCats.rows[0]?.count ?? 0) === 0) {
+    const defaultCats = [
+      { slug: "laptops", route_path: "/category/laptops", name_ar: "\u0623\u062C\u0647\u0632\u0629 \u0627\u0644\u0644\u0627\u0628\u062A\u0648\u0628", name_en: "Laptops", image_url: "/src/assets/images/gaming_laptop_studio_1796425693713.jpg", filter_category: "laptops", filter_keywords: "", sort_order: 1 },
+      { slug: "desktops", route_path: "/category/desktops", name_ar: "\u062A\u062C\u0645\u064A\u0639\u0627\u062A \u0627\u0644\u062F\u064A\u0633\u0643\u062A\u0648\u0628", name_en: "Desktop PCs", image_url: "/src/assets/images/desktop_tower_studio_1796425694716.jpg", filter_category: "desktops", filter_keywords: "", sort_order: 2 },
+      { slug: "vga", route_path: "/category/vga", name_ar: "\u0643\u0631\u0648\u062A \u0627\u0644\u0634\u0627\u0634\u0629", name_en: "Graphics Cards (VGA)", image_url: "/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg", filter_category: "hardware", filter_keywords: "rtx,gtx,radeon,quadro,graphics card,\u0643\u0627\u0631\u062A \u0634\u0627\u0634\u0629", sort_order: 3 },
+      { slug: "workstations", route_path: "/category/workstations", name_ar: "\u0623\u062C\u0647\u0632\u0629 \u0627\u0644\u0648\u0631\u0643\u0633\u062A\u064A\u0634\u0646", name_en: "Workstations", image_url: "/src/assets/images/desktop_tower_studio_1796425694716.jpg", filter_category: "workstations", filter_keywords: "", sort_order: 4 },
+      { slug: "all_in_one", route_path: "/category/all_in_one", name_ar: "\u0627\u0644\u0643\u0644 \u0641\u064A \u0648\u0627\u062D\u062F (AIO)", name_en: "All-in-One", image_url: "/src/assets/images/monitor_ips_studio_1796425695687.jpg", filter_category: "all_in_one", filter_keywords: "", sort_order: 5 },
+      { slug: "monitors", route_path: "/category/monitors", name_ar: "\u0627\u0644\u0634\u0627\u0634\u0627\u062A", name_en: "Monitors", image_url: "/src/assets/images/monitor_ips_studio_1796425695687.jpg", filter_category: "monitors", filter_keywords: "", sort_order: 6 },
+      { slug: "hardware", route_path: "/category/hardware", name_ar: "\u0645\u0643\u0648\u0646\u0627\u062A \u0627\u0644\u0647\u0627\u0631\u062F\u0648\u064A\u0631", name_en: "PC Hardware", image_url: "/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg", filter_category: "hardware", filter_keywords: "", sort_order: 7 },
+      { slug: "accessories", route_path: "/category/accessories", name_ar: "\u0627\u0644\u0625\u0643\u0633\u0633\u0648\u0627\u0631\u0627\u062A", name_en: "Accessories", image_url: "/src/assets/images/accessories_combo_studio_1796425695844.jpg", filter_category: "accessories", filter_keywords: "", sort_order: 8 }
+    ];
+    for (const c of defaultCats) {
+      await pool.query(
+        `INSERT INTO categories (slug, route_path, name_ar, name_en, image_url, filter_category, filter_keywords, show_in_nav, is_active, sort_order)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,true,true,$8)
+         ON CONFLICT (slug) DO NOTHING`,
+        [c.slug, c.route_path, c.name_ar, c.name_en, c.image_url, c.filter_category, c.filter_keywords, c.sort_order]
+      );
+    }
+  }
+  const existingBrands = await pool.query("SELECT COUNT(*) AS count FROM brands");
+  if (Number(existingBrands.rows[0]?.count ?? 0) === 0) {
+    const defaultBrands = [
+      { slug: "lenovo", route_path: "/mark/lenovo", name_ar: "\u0644\u064A\u0646\u0648\u0641\u0648 (Lenovo)", name_en: "Lenovo", description_ar: "\u0623\u062C\u0647\u0632\u0629 \u0644\u0627\u0628\u062A\u0648\u0628 LOQ \u0644\u0644\u0623\u0644\u0639\u0627\u0628 \u0648\u0623\u062C\u0647\u0632\u0629 ThinkCentre \u0644\u0644\u0623\u0639\u0645\u0627\u0644 \u0628\u0636\u0645\u0627\u0646 \u0634\u0627\u0645\u0644.", description_en: "Lenovo LOQ gaming laptops and ThinkCentre business desktops.", logo_url: "/brands/lenovo.png", featured_category: "laptops", sort_order: 1 },
+      { slug: "dell", route_path: "/mark/dell", name_ar: "\u062F\u064A\u0644 (Dell)", name_en: "Dell", description_ar: "\u0644\u0627\u0628\u062A\u0648\u0628 Latitude \u0648\u0634\u0627\u0634\u0627\u062A UltraSharp \u0648\u0623\u062C\u0647\u0632\u0629 OptiPlex \u0627\u0644\u0627\u062D\u062A\u0631\u0627\u0641\u064A\u0629.", description_en: "Dell Latitude, OptiPlex & IPS Monitors.", logo_url: "/brands/dell.png", featured_category: "desktops", sort_order: 2 },
+      { slug: "hp", route_path: "/mark/hp", name_ar: "\u0625\u062A\u0634 \u0628\u064A (HP)", name_en: "HP", description_ar: "\u0645\u062D\u0637\u0627\u062A \u0639\u0645\u0644 HP Z-Series \u0644\u0644\u0631\u0646\u062F\u0631 \u0648\u0627\u0644\u062A\u0635\u0645\u064A\u0645 \u0627\u0644\u0647\u0646\u062F\u0633\u064A.", description_en: "HP Z-Series Workstations & Business PCs.", logo_url: "/brands/hp.png", featured_category: "workstations", sort_order: 3 },
+      { slug: "asus", route_path: "/mark/asus", name_ar: "\u0623\u0633\u0648\u0633 (ASUS)", name_en: "ASUS", description_ar: "\u0633\u0644\u0633\u0644\u0629 ROG Strix \u0644\u0644\u0623\u0644\u0639\u0627\u0628 \u0648\u0644\u0648\u062D\u0627\u062A \u0623\u0645 PRIME \u0627\u0644\u0645\u062A\u0637\u0648\u0631\u0629.", description_en: "ASUS ROG Strix laptops & PRIME motherboards.", logo_url: "/brands/asus.png", featured_category: "laptops", sort_order: 4 },
+      { slug: "msi", route_path: "/mark/msi", name_ar: "\u0625\u0645 \u0625\u0633 \u0622\u064A (MSI)", name_en: "MSI", description_ar: "\u0643\u0631\u0648\u062A \u0634\u0627\u0634\u0629 RTX \u0648\u0644\u0648\u062D\u0627\u062A \u0623\u0645 \u0648\u0643\u064A\u0633\u0627\u062A \u0648\u0628\u0627\u0648\u0631 \u0633\u0628\u0644\u0627\u064A MSI.", description_en: "MSI GeForce RTX GPUs, motherboards & gaming cases.", logo_url: "/brands/msi.png", featured_category: "hardware", sort_order: 5 },
+      { slug: "wd", route_path: "/mark/wd", name_ar: "\u0648\u064A\u0633\u062A\u0631\u0646 \u062F\u064A\u062C\u064A\u062A\u0627\u0644 (WD)", name_en: "Western Digital", description_ar: "\u0648\u062D\u062F\u0627\u062A \u062A\u062E\u0632\u064A\u0646 NVMe \u0648 SSD \u0639\u0627\u0644\u064A\u0629 \u0627\u0644\u0627\u0639\u062A\u0645\u0627\u062F\u064A\u0629.", description_en: "WD Blue & Black NVMe SSD storage.", logo_url: "/brands/wd.png", featured_category: "hardware", sort_order: 6 },
+      { slug: "lexar", route_path: "/mark/lexar", name_ar: "\u0644\u064A\u0643\u0633\u0627\u0631 (Lexar)", name_en: "Lexar", description_ar: "\u0631\u0627\u0645\u0627\u062A DDR5 \u0648 DDR4 \u0648\u0623\u0642\u0631\u0627\u0635 SSD \u0641\u0627\u0626\u0642\u0629 \u0627\u0644\u0633\u0631\u0639\u0629.", description_en: "Lexar DDR5 RAM and SATA/NVMe SSDs.", logo_url: "/brands/lexar.png", featured_category: "hardware", sort_order: 7 },
+      { slug: "logitech", route_path: "/mark/logitech", name_ar: "\u0644\u0648\u062C\u064A\u062A\u0643 (Logitech)", name_en: "Logitech", description_ar: "\u0645\u0627\u0648\u0633 \u0648\u0643\u064A\u0628\u0648\u0631\u062F \u0648\u0625\u0643\u0633\u0633\u0648\u0627\u0631\u0627\u062A \u0623\u0644\u0639\u0627\u0628 \u0648\u0623\u0639\u0645\u0627\u0644 \u0623\u0635\u0644\u064A\u0629.", description_en: "Logitech wireless keyboards, mice & peripherals.", logo_url: "/brands/logitech.jpeg", featured_category: "accessories", sort_order: 8 }
+    ];
+    for (const b of defaultBrands) {
+      await pool.query(
+        `INSERT INTO brands (slug, route_path, name_ar, name_en, description_ar, description_en, logo_url, featured_category, is_active, sort_order)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,true,$9)
+         ON CONFLICT (slug) DO NOTHING`,
+        [b.slug, b.route_path, b.name_ar, b.name_en, b.description_ar, b.description_en, b.logo_url, b.featured_category, b.sort_order]
+      );
+    }
+  }
+  const existingSettings = await pool.query(
+    "SELECT config_json FROM site_settings WHERE id = 1"
+  );
+  if (existingSettings.rows.length === 0 || !existingSettings.rows[0].config_json || existingSettings.rows[0].config_json === "{}") {
+    await pool.query(
+      `INSERT INTO site_settings (id, config_json)
+       VALUES (1, $1)
+       ON CONFLICT (id) DO UPDATE SET config_json = EXCLUDED.config_json`,
+      [JSON.stringify(DEFAULT_SITE_SETTINGS)]
+    );
+  }
+  const existingPages = await pool.query("SELECT COUNT(*) AS count FROM pages");
+  if (Number(existingPages.rows[0]?.count ?? 0) === 0) {
+    const defaultPages = [
+      {
+        slug: "about",
+        title_ar: "\u0645\u0646 \u0646\u062D\u0646",
+        title_en: "About Us",
+        sort_order: 1,
+        blocks: [
+          {
+            id: "blk-about-hero",
+            type: "hero",
+            heading_ar: "\u0639\u0646 \u0645\u062A\u062C\u0631 PC Zone Store",
+            heading_en: "About PC Zone Store",
+            body_ar: "\u0646\u062D\u0646 \u0645\u062A\u062C\u0631 \u0645\u062A\u062E\u0635\u0635 \u0641\u064A \u0623\u062C\u0647\u0632\u0629 \u0627\u0644\u0643\u0645\u0628\u064A\u0648\u062A\u0631 \u0627\u0644\u0627\u062D\u062A\u0631\u0627\u0641\u064A\u0629\u060C \u0627\u0644\u0644\u0627\u0628\u062A\u0648\u0628\u060C \u0627\u0644\u062A\u062C\u0645\u064A\u0639\u0627\u062A \u0627\u0644\u0645\u062E\u0635\u0635\u0629\u060C \u0648\u0643\u0631\u0648\u062A \u0627\u0644\u0634\u0627\u0634\u0629 \u0648\u0627\u0644\u0647\u0627\u0631\u062F\u0648\u064A\u0631 \u0627\u0644\u0623\u0635\u0644\u064A \u0641\u064A \u0645\u0635\u0631 \u0645\u0639 \u0641\u062D\u0635 \u0647\u0646\u062F\u0633\u064A \u0648\u0636\u0645\u0627\u0646 \u062D\u0642\u064A\u0642\u064A.",
+            body_en: "Specialized destination for laptops, custom PC builds, workstations, graphics cards, and tested hardware in Egypt.",
+            image_url: "/src/assets/images/desktop_tower_studio_1796425694716.jpg",
+            bg_color: "#162A45",
+            text_color: "#FFFFFF",
+            font_size: "lg",
+            font_weight: "extrabold",
+            text_align: "start"
+          },
+          {
+            id: "blk-about-pricing",
+            type: "pricing_grid",
+            heading_ar: "\u0628\u0627\u0642\u0627\u062A \u0627\u0644\u062A\u062C\u0645\u064A\u0639 \u0648\u0627\u0644\u062E\u062F\u0645\u0629 \u0627\u0644\u0645\u0639\u062A\u0645\u062F\u0629",
+            heading_en: "Service & Assembly Packages",
+            body_ar: "\u062E\u062F\u0645\u0627\u062A \u062A\u062C\u0645\u064A\u0639 \u0648\u0641\u062D\u0635 \u0627\u062D\u062A\u0631\u0627\u0641\u064A\u0629 \u0644\u0643\u0644 \u0627\u062D\u062A\u064A\u0627\u062C\u0627\u062A\u0643",
+            body_en: "Professional hardware testing & assembly tiers",
+            bg_color: "#FFFFFF",
+            text_color: "#0F172A",
+            font_size: "base",
+            font_weight: "bold",
+            text_align: "center",
+            pricing_items: [
+              {
+                id: "pr-1",
+                title_ar: "\u062A\u062C\u0645\u064A\u0639 \u0648\u0641\u062D\u0635 \u0642\u064A\u0627\u0633\u064A",
+                title_en: "Standard Build & Stress Test",
+                price_text: "\u0645\u062C\u0627\u0646\u0627\u064B \u0645\u0639 \u0627\u0644\u062A\u062C\u0645\u064A\u0639\u0629",
+                features_ar: "\u062A\u0631\u062A\u064A\u0628 \u0643\u0627\u0628\u0644\u0627\u062A \u0627\u062D\u062A\u0631\u0627\u0641\u064A \xB7 \u062A\u062D\u062F\u064A\u062B BIOS \xB7 \u0627\u062E\u062A\u0628\u0627\u0631 \u062D\u0631\u0627\u0631\u0629 \u0648\u0623\u062F\u0627\u0621 24 \u0633\u0627\u0639\u0629",
+                features_en: "Cable management \xB7 BIOS update \xB7 24h stability stress test",
+                cta_label_ar: "\u0627\u0628\u0646\u064A \u062A\u062C\u0645\u064A\u0639\u062A\u0643",
+                cta_label_en: "Open PC Builder",
+                cta_link: "/",
+                highlight_color: "#1CA3EC"
+              },
+              {
+                id: "pr-2",
+                title_ar: "\u0636\u0645\u0627\u0646 \u0648\u0635\u064A\u0627\u0646\u0629 \u0627\u0644\u0623\u0639\u0645\u0627\u0644",
+                title_en: "Business & Studio Warranty",
+                price_text: "EGP 1,500",
+                features_ar: "\u0623\u0648\u0644\u0648\u064A\u0629 \u0635\u064A\u0627\u0646\u0629 \u062E\u0644\u0627\u0644 24 \u0633\u0627\u0639\u0629 \xB7 \u062F\u0639\u0645 \u0641\u0646\u064A \u0645\u0628\u0627\u0634\u0631 \xB7 \u0635\u064A\u0627\u0646\u0629 \u0648\u0642\u0627\u0626\u064A\u0629 \u0633\u0646\u0648\u064A\u0629",
+                features_en: "24h priority replacement \xB7 Direct technical support",
+                cta_label_ar: "\u062A\u0648\u0627\u0635\u0644 \u0645\u0639\u0646\u0627",
+                cta_label_en: "Contact Sales",
+                cta_link: "/page/contact",
+                highlight_color: "#162A45"
+              }
+            ]
+          }
+        ]
+      },
+      {
+        slug: "contact",
+        title_ar: "\u0627\u062A\u0635\u0644 \u0628\u0646\u0627",
+        title_en: "Contact Us",
+        sort_order: 2,
+        blocks: [
+          {
+            id: "blk-contact-hero",
+            type: "hero",
+            heading_ar: "\u062A\u0648\u0627\u0635\u0644 \u0645\u0639 \u0641\u0631\u064A\u0642 \u0627\u0644\u0645\u0628\u064A\u0639\u0627\u062A \u0648\u0627\u0644\u062F\u0639\u0645 \u0627\u0644\u0641\u0646\u064A",
+            heading_en: "Contact Sales & Technical Support",
+            body_ar: "\u0641\u0631\u064A\u0642\u0646\u0627 \u062C\u0627\u0647\u0632 \u0644\u0645\u0633\u0627\u0639\u062F\u062A\u0643 \u0641\u064A \u0627\u062E\u062A\u064A\u0627\u0631 \u0627\u0644\u062A\u062C\u0645\u064A\u0639\u0629 \u0627\u0644\u0645\u0646\u0627\u0633\u0628\u0629\u060C \u0645\u062A\u0627\u0628\u0639\u0629 \u0627\u0644\u0634\u062D\u0646\u060C \u0648\u0637\u0644\u0628\u0627\u062A \u0627\u0644\u0634\u0631\u0643\u0627\u062A \u0641\u064A \u062C\u0645\u064A\u0639 \u0645\u062D\u0627\u0641\u0638\u0627\u062A \u0645\u0635\u0631.",
+            body_en: "Our hardware team is ready to assist with builds, shipping, and corporate quotes.",
+            bg_color: "#1D3557",
+            text_color: "#FFFFFF",
+            font_size: "lg",
+            font_weight: "bold",
+            text_align: "start"
+          },
+          {
+            id: "blk-contact-body",
+            type: "richtext",
+            heading_ar: "\u0645\u0648\u0627\u0639\u064A\u062F \u0627\u0644\u0639\u0645\u0644 \u0648\u0642\u0646\u0648\u0627\u062A \u0627\u0644\u062A\u0648\u0627\u0635\u0644",
+            heading_en: "Working Hours & Channels",
+            body_ar: "\u064A\u0648\u0645\u064A\u0627\u064B \u0645\u0646 11 \u0635\u0628\u0627\u062D\u0627\u064B \u062D\u062A\u0649 10 \u0645\u0633\u0627\u0621\u064B \xB7 \u0627\u0644\u0642\u0627\u0647\u0631\u0629\u060C \u0645\u0635\u0631 \u2014 \u0627\u0644\u062A\u0648\u0635\u064A\u0644 \u0627\u0644\u0633\u0631\u064A\u0639 \u062E\u0644\u0627\u0644 24-48 \u0633\u0627\u0639\u0629 \u0644\u0644\u0642\u0627\u0647\u0631\u0629 \u0648\u0627\u0644\u062C\u064A\u0632\u0629 \u0648\u0627\u0644\u0625\u0633\u0643\u0646\u062F\u0631\u064A\u0629 \u0648\u0628\u0627\u0642\u064A \u0627\u0644\u0645\u062D\u0627\u0641\u0638\u0627\u062A.",
+            body_en: "Daily 11 AM - 10 PM \xB7 Cairo, Egypt \u2014 Fast courier delivery across Egypt.",
+            bg_color: "#FFFFFF",
+            text_color: "#1E293B",
+            font_size: "base",
+            font_weight: "normal",
+            text_align: "start"
+          }
+        ]
+      },
+      {
+        slug: "privacy-policy",
+        title_ar: "\u0633\u064A\u0627\u0633\u0629 \u0627\u0644\u062E\u0635\u0648\u0635\u064A\u0629",
+        title_en: "Privacy Policy",
+        sort_order: 3,
+        blocks: [
+          {
+            id: "blk-priv-1",
+            type: "richtext",
+            heading_ar: "\u0633\u064A\u0627\u0633\u0629 \u0627\u0644\u062E\u0635\u0648\u0635\u064A\u0629 \u0648\u062D\u0645\u0627\u064A\u0629 \u0627\u0644\u0628\u064A\u0627\u0646\u0627\u062A",
+            heading_en: "Privacy Policy & Data Protection",
+            body_ar: "\u0646\u0644\u062A\u0632\u0645 \u0641\u064A PC Zone Store \u0628\u062D\u0645\u0627\u064A\u0629 \u0628\u064A\u0627\u0646\u0627\u062A \u0627\u0644\u0639\u0645\u0644\u0627\u0621 \u0627\u0644\u0634\u062E\u0635\u064A\u0629 (\u0627\u0644\u0627\u0633\u0645\u060C \u0631\u0642\u0645 \u0627\u0644\u0647\u0627\u062A\u0641\u060C \u0627\u0644\u0639\u0646\u0648\u0627\u0646\u060C \u0648\u0633\u062C\u0644 \u0627\u0644\u0637\u0644\u0628\u0627\u062A) \u0648\u062A\u064F\u0633\u062A\u062E\u062F\u0645 \u0641\u0642\u0637 \u0644\u0625\u062A\u0645\u0627\u0645 \u0627\u0644\u0637\u0644\u0628\u0627\u062A \u0648\u0627\u0644\u062A\u0648\u0635\u064A\u0644 \u0648\u062E\u062F\u0645\u0629 \u0627\u0644\u0636\u0645\u0627\u0646 \u0648\u0627\u0644\u062F\u0639\u0645 \u0627\u0644\u0641\u0646\u064A \u0648\u0644\u0627 \u062A\u062A\u0645 \u0645\u0634\u0627\u0631\u0643\u062A\u0647\u0627 \u0645\u0639 \u0623\u064A \u0637\u0631\u0641 \u062B\u0627\u0644\u062B \u063A\u064A\u0631 \u0634\u0631\u0643\u0627\u062A \u0627\u0644\u0634\u062D\u0646 \u0627\u0644\u0645\u0639\u062A\u0645\u062F\u0629.",
+            body_en: "PC Zone Store protects all customer information and uses it exclusively for order fulfillment, shipping, warranty, and customer support.",
+            bg_color: "#FFFFFF",
+            text_color: "#1E293B",
+            font_size: "base",
+            font_weight: "normal",
+            text_align: "start"
+          }
+        ]
+      },
+      {
+        slug: "return-policy",
+        title_ar: "\u0633\u064A\u0627\u0633\u0629 \u0627\u0644\u0627\u0633\u062A\u0631\u062C\u0627\u0639 \u0648\u0627\u0644\u0636\u0645\u0627\u0646",
+        title_en: "Return & Warranty Policy",
+        sort_order: 4,
+        blocks: [
+          {
+            id: "blk-ret-1",
+            type: "richtext",
+            heading_ar: "\u0636\u0645\u0627\u0646 \u062D\u0642\u064A\u0642\u064A \u0648\u0627\u0633\u062A\u0628\u062F\u0627\u0644 \u0645\u0631\u0646",
+            heading_en: "Warranty & Return Guarantee",
+            body_ar: "\u062C\u0645\u064A\u0639 \u0627\u0644\u0623\u062C\u0647\u0632\u0629 \u0627\u0644\u062C\u062F\u064A\u062F\u0629 \u0628\u0636\u0645\u0627\u0646 \u0627\u0644\u0648\u0643\u064A\u0644 \u0627\u0644\u0645\u0639\u062A\u0645\u062F\u060C \u0648\u0627\u0644\u0623\u062C\u0647\u0632\u0629 \u0627\u0644\u0627\u0633\u062A\u064A\u0631\u0627\u062F \u0628\u0636\u0645\u0627\u0646 \u0627\u062E\u062A\u0628\u0627\u0631 \u0648\u0627\u0633\u062A\u0628\u062F\u0627\u0644 \u0634\u0627\u0645\u0644 \u0636\u062F \u0639\u064A\u0648\u0628 \u0627\u0644\u0635\u0646\u0627\u0639\u0629 \u0645\u0639 \u062D\u0642 \u0627\u0644\u0641\u062D\u0635 \u0639\u0646\u062F \u0627\u0644\u0627\u0633\u062A\u0644\u0627\u0645 \u0648\u0627\u0644\u0627\u0633\u062A\u0631\u062C\u0627\u0639 \u062E\u0644\u0627\u0644 14 \u064A\u0648\u0645\u0627\u064B \u0648\u0641\u0642 \u0634\u0631\u0648\u0637 \u0627\u0644\u0641\u0627\u062A\u0648\u0631\u0629.",
+            body_en: "New items carry official warranty; tested import business units include replacement warranty and 14-day return eligibility.",
+            bg_color: "#FFFFFF",
+            text_color: "#1E293B",
+            font_size: "base",
+            font_weight: "normal",
+            text_align: "start"
+          }
+        ]
+      },
+      {
+        slug: "terms",
+        title_ar: "\u0634\u0631\u0648\u0637 \u0627\u0644\u062E\u062F\u0645\u0629",
+        title_en: "Terms of Service",
+        sort_order: 5,
+        blocks: [
+          {
+            id: "blk-terms-1",
+            type: "richtext",
+            heading_ar: "\u0627\u0644\u0634\u0631\u0648\u0637 \u0648\u0627\u0644\u0623\u062D\u0643\u0627\u0645",
+            heading_en: "Terms of Service",
+            body_ar: "\u062A\u062E\u0636\u0639 \u0643\u0627\u0641\u0629 \u0627\u0644\u0637\u0644\u0628\u0627\u062A \u0644\u062A\u0623\u0643\u064A\u062F \u0627\u0644\u062A\u0648\u0627\u0641\u0631 \u0641\u064A \u0627\u0644\u0645\u062E\u0632\u0648\u0646 \u0648\u062A\u064F\u0639\u062A\u0645\u062F \u0627\u0644\u0623\u0633\u0639\u0627\u0631 \u0628\u0627\u0644\u062C\u0646\u064A\u0647 \u0627\u0644\u0645\u0635\u0631\u064A \u0648\u0642\u062A \u0625\u062A\u0645\u0627\u0645 \u0627\u0644\u0637\u0644\u0628. \u0641\u064A \u062D\u0627\u0644\u0629 \u0627\u0644\u062A\u062D\u0648\u064A\u0644 \u0639\u0628\u0631 \u0625\u0646\u0633\u062A\u0627\u0628\u0627\u064A \u064A\u064F\u0631\u062C\u0649 \u0625\u0631\u0641\u0627\u0642 \u0635\u0648\u0631\u0629 \u0627\u0644\u062A\u062D\u0648\u064A\u0644 \u0644\u062A\u0623\u0643\u064A\u062F \u0627\u0644\u0634\u062D\u0646 \u0627\u0644\u0641\u0648\u0631\u064A.",
+            body_en: "All orders are subject to stock verification at confirmation. EGP prices apply at checkout.",
+            bg_color: "#FFFFFF",
+            text_color: "#1E293B",
+            font_size: "base",
+            font_weight: "normal",
+            text_align: "start"
+          }
+        ]
+      }
+    ];
+    for (const pg2 of defaultPages) {
+      await pool.query(
+        `INSERT INTO pages (slug, title_ar, title_en, blocks_json, is_published, show_in_footer, sort_order)
+         VALUES ($1,$2,$3,$4,true,true,$5)
+         ON CONFLICT (slug) DO NOTHING`,
+        [pg2.slug, pg2.title_ar, pg2.title_en, JSON.stringify(pg2.blocks), pg2.sort_order]
       );
     }
   }
@@ -1435,6 +2126,166 @@ function validateCheckoutInput(input) {
   return { valid: true };
 }
 
+// src/server/push.ts
+import crypto2 from "node:crypto";
+function toBase64Url(buf) {
+  return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+function fromBase64Url(str) {
+  let b64 = str.replace(/-/g, "+").replace(/_/g, "/");
+  while (b64.length % 4) b64 += "=";
+  return Buffer.from(b64, "base64");
+}
+async function getOrCreateVapidKeys() {
+  const envPub = process.env.VAPID_PUBLIC_KEY?.trim();
+  const envPriv = process.env.VAPID_PRIVATE_KEY?.trim();
+  if (envPub && envPriv) {
+    return { publicKey: envPub, privateKey: envPriv };
+  }
+  const pool = getPool();
+  const rowRes = await pool.query(
+    "SELECT vapid_public_key, vapid_private_key FROM site_settings WHERE id = 1"
+  );
+  const existing = rowRes.rows[0];
+  if (existing?.vapid_public_key && existing?.vapid_private_key) {
+    return {
+      publicKey: existing.vapid_public_key,
+      privateKey: existing.vapid_private_key
+    };
+  }
+  const ecdh = crypto2.createECDH("prime256v1");
+  ecdh.generateKeys();
+  const publicKey = toBase64Url(ecdh.getPublicKey());
+  const keyObj = crypto2.createPrivateKey({
+    key: {
+      kty: "EC",
+      crv: "P-256",
+      d: toBase64Url(ecdh.getPrivateKey()),
+      x: toBase64Url(ecdh.getPublicKey().subarray(1, 33)),
+      y: toBase64Url(ecdh.getPublicKey().subarray(33, 65))
+    },
+    format: "jwk"
+  });
+  const privateKey = keyObj.export({ type: "pkcs8", format: "pem" }).toString();
+  await pool.query(
+    `INSERT INTO site_settings (id, config_json, vapid_public_key, vapid_private_key)
+     VALUES (1, '{}', $1, $2)
+     ON CONFLICT (id) DO UPDATE
+     SET vapid_public_key = EXCLUDED.vapid_public_key,
+         vapid_private_key = EXCLUDED.vapid_private_key`,
+    [publicKey, privateKey]
+  );
+  return { publicKey, privateKey };
+}
+function createVapidAuthHeader(endpoint, subject, publicKey, privateKeyPem) {
+  const url = new URL(endpoint);
+  const audience = `${url.protocol}//${url.host}`;
+  const exp = Math.floor(Date.now() / 1e3) + 12 * 60 * 60;
+  const headerB64 = toBase64Url(Buffer.from(JSON.stringify({ typ: "JWT", alg: "ES256" })));
+  const payloadB64 = toBase64Url(Buffer.from(JSON.stringify({ aud: audience, exp, sub: subject })));
+  const signingInput = `${headerB64}.${payloadB64}`;
+  const signature = crypto2.sign("sha256", Buffer.from(signingInput), {
+    key: privateKeyPem,
+    dsaEncoding: "ieee-p1363"
+  });
+  const jwt2 = `${signingInput}.${toBase64Url(signature)}`;
+  return `vapid t=${jwt2}, k=${publicKey}`;
+}
+function encryptRfc8291Payload(plaintext, subscriberP256dh, subscriberAuth) {
+  const uaPublic = fromBase64Url(subscriberP256dh);
+  const authSecret = fromBase64Url(subscriberAuth);
+  const salt = crypto2.randomBytes(16);
+  const asEcdh = crypto2.createECDH("prime256v1");
+  asEcdh.generateKeys();
+  const asPublic = asEcdh.getPublicKey();
+  const sharedSecret = asEcdh.computeSecret(uaPublic);
+  const keyInfo = Buffer.concat([Buffer.from("WebPush: info\0"), uaPublic, asPublic]);
+  const ikm = Buffer.from(crypto2.hkdfSync("sha256", sharedSecret, authSecret, keyInfo, 32));
+  const cekInfo = Buffer.from("Content-Encoding: aes128gcm\0");
+  const cek = Buffer.from(crypto2.hkdfSync("sha256", ikm, salt, cekInfo, 16));
+  const nonceInfo = Buffer.from("Content-Encoding: nonce\0");
+  const nonce = Buffer.from(crypto2.hkdfSync("sha256", ikm, salt, nonceInfo, 12));
+  const paddedPlaintext = Buffer.concat([plaintext, Buffer.from([2])]);
+  const cipher = crypto2.createCipheriv("aes-128-gcm", cek, nonce);
+  const encrypted = Buffer.concat([cipher.update(paddedPlaintext), cipher.final(), cipher.getAuthTag()]);
+  const rsBuf = Buffer.alloc(4);
+  rsBuf.writeUInt32BE(4096, 0);
+  const header = Buffer.concat([salt, rsBuf, Buffer.from([asPublic.length]), asPublic]);
+  return Buffer.concat([header, encrypted]);
+}
+async function createAndDispatchNotification(input) {
+  try {
+    const pool = getPool();
+    const inserted = await pool.query(
+      `INSERT INTO notifications (
+        target_role, target_user_id, target_room_code, event_type,
+        title_ar, title_en, body_ar, body_en, link_url
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      RETURNING id`,
+      [
+        input.targetRole,
+        input.targetUserId ?? null,
+        input.targetRoomCode || "",
+        input.eventType,
+        input.titleAr,
+        input.titleEn,
+        input.bodyAr,
+        input.bodyEn,
+        input.linkUrl || "/"
+      ]
+    );
+    const notifId = inserted.rows[0]?.id ?? null;
+    const subRows = input.targetRole === "admin_staff" ? await pool.query(
+      "SELECT * FROM push_subscriptions WHERE role IN ('admin', 'staff')"
+    ) : await pool.query(
+      `SELECT * FROM push_subscriptions
+             WHERE role = 'customer'
+               AND (($1::integer IS NOT NULL AND user_id = $1) OR ($2 <> '' AND chat_room_code = $2))`,
+      [input.targetUserId ?? null, input.targetRoomCode || ""]
+    );
+    if (subRows.rows.length > 0) {
+      const { publicKey, privateKey } = await getOrCreateVapidKeys();
+      const subject = process.env.VAPID_SUBJECT || "mailto:support@pczonestore.com";
+      const payload = Buffer.from(
+        JSON.stringify({
+          title: input.titleAr,
+          body: input.bodyAr,
+          url: input.linkUrl || (input.targetRole === "admin_staff" ? "/admin" : "/account"),
+          tag: `pczone-${input.eventType}-${notifId || Date.now()}`
+        })
+      );
+      await Promise.allSettled(
+        subRows.rows.map(async (sub) => {
+          if (!sub.endpoint || !sub.p256dh || !sub.auth) return;
+          try {
+            const encrypted = encryptRfc8291Payload(payload, sub.p256dh, sub.auth);
+            const authHeader = createVapidAuthHeader(sub.endpoint, subject, publicKey, privateKey);
+            const resp = await fetch(sub.endpoint, {
+              method: "POST",
+              headers: {
+                Authorization: authHeader,
+                TTL: "3600",
+                "Content-Encoding": "aes128gcm",
+                "Content-Type": "application/octet-stream",
+                "Content-Length": String(encrypted.length)
+              },
+              body: new Uint8Array(encrypted)
+            });
+            if (resp.status === 404 || resp.status === 410) {
+              await pool.query("DELETE FROM push_subscriptions WHERE id = $1", [sub.id]);
+            }
+          } catch {
+          }
+        })
+      );
+    }
+    return notifId;
+  } catch (err) {
+    console.error("Notification dispatch failed:", err);
+    return null;
+  }
+}
+
 // src/server/routes.ts
 var VALID_TIERS = /* @__PURE__ */ new Set(["Entry", "Mid-Range", "High-End", "Flagship"]);
 function clampBenchScore(val) {
@@ -1450,7 +2301,8 @@ var VALID_CATEGORIES = /* @__PURE__ */ new Set([
   "all_in_one",
   "monitors",
   "hardware",
-  "accessories"
+  "accessories",
+  "vga"
 ]);
 var VALID_ORDER_STATUSES = /* @__PURE__ */ new Set([
   "pending",
@@ -1459,6 +2311,166 @@ var VALID_ORDER_STATUSES = /* @__PURE__ */ new Set([
   "delivered",
   "cancelled"
 ]);
+function requireAnyPermission(...permissions) {
+  return async (req, res, next) => {
+    if (!req.authUser) {
+      res.status(401).json({ error: "Authentication required" });
+      return;
+    }
+    try {
+      const pool = getPool();
+      const result = await pool.query("SELECT role, is_active, permissions FROM users WHERE id = $1", [req.authUser.userId]);
+      const user = result.rows[0];
+      if (!user) {
+        res.status(401).json({ error: "User account no longer exists." });
+        return;
+      }
+      if (user.is_active === false) {
+        res.status(403).json({ error: "Account is suspended or disabled." });
+        return;
+      }
+      const allowed = permissions.some((p) => hasPermission(user, p));
+      if (!allowed) {
+        res.status(403).json({ error: "Insufficient permissions for this action." });
+        return;
+      }
+      req.authUser.role = user.role;
+      req.authUser.permissions = normalizePermissions(user.permissions, user.role);
+      next();
+    } catch {
+      res.status(500).json({ error: "Authorization check failed" });
+    }
+  };
+}
+function sanitizeHexColor(raw, fallback) {
+  const s = sanitizeText(raw, 24);
+  return /^#[0-9a-fA-F]{3,8}$/.test(s) ? s : fallback;
+}
+function parseJsonSafe(raw, fallback) {
+  if (typeof raw === "string") {
+    try {
+      return JSON.parse(raw);
+    } catch {
+      return fallback;
+    }
+  }
+  if (raw && typeof raw === "object") return raw;
+  return fallback;
+}
+function sanitizeSiteSettingsInput(raw, base) {
+  if (!raw || typeof raw !== "object") return base;
+  const navItems = Array.isArray(raw.nav_items) ? raw.nav_items.map((item, idx) => ({
+    id: sanitizeText(item?.id, 60) || `nav-${idx + 1}`,
+    type: ["pc_builder", "category", "page", "all_products"].includes(item?.type) ? item.type : "category",
+    target: sanitizeText(item?.target, 80) || "all",
+    label_ar: sanitizeText(item?.label_ar, 80) || sanitizeText(item?.label_en, 80) || "\u0631\u0627\u0628\u0637",
+    label_en: sanitizeText(item?.label_en, 80) || sanitizeText(item?.label_ar, 80) || "Link",
+    visible: item?.visible !== false,
+    sort_order: Number.isFinite(Number(item?.sort_order)) ? Number(item.sort_order) : idx + 1
+  })).sort((a, b) => a.sort_order - b.sort_order) : base.nav_items;
+  const homeSections = Array.isArray(raw.home_sections) ? raw.home_sections.map((sec, idx) => ({
+    id: sanitizeText(sec?.id, 60) || `sec-${idx + 1}`,
+    kind: sanitizeText(sec?.kind, 40) || "category_showcase",
+    title_ar: sanitizeText(sec?.title_ar, 120) || "\u0642\u0633\u0645 \u0627\u0644\u0645\u062A\u062C\u0631",
+    title_en: sanitizeText(sec?.title_en, 120) || "Store Section",
+    subtitle_ar: sanitizeText(sec?.subtitle_ar, 240) || "",
+    subtitle_en: sanitizeText(sec?.subtitle_en, 240) || "",
+    category_slug: sanitizeText(sec?.category_slug, 60) || "",
+    layout_style: ["carousel", "curved_slider", "style_3_banner", "grid"].includes(sec?.layout_style) ? sec.layout_style : "carousel",
+    banner_image_url: sanitizeText(sec?.banner_image_url, 1e3),
+    visible: sec?.visible !== false,
+    sort_order: Number.isFinite(Number(sec?.sort_order)) ? Number(sec.sort_order) : idx + 1
+  })).sort((a, b) => a.sort_order - b.sort_order) : base.home_sections;
+  const validActivities = /* @__PURE__ */ new Set([
+    "full_pc_store",
+    "laptops_only",
+    "pc_builds_only",
+    "import_monitors",
+    "import_desktops"
+  ]);
+  const imgOrKeep = (val, fallback) => {
+    if (val === void 0) return fallback;
+    const s = sanitizeText(val, 1e3);
+    if (s === "") return "";
+    return isValidImageUrl(s) ? s : fallback;
+  };
+  return {
+    store_name_ar: sanitizeText(raw.store_name_ar, 100) || base.store_name_ar,
+    store_name_en: sanitizeText(raw.store_name_en, 100) || base.store_name_en,
+    tagline_ar: raw.tagline_ar !== void 0 ? sanitizeText(raw.tagline_ar, 220) : base.tagline_ar,
+    tagline_en: raw.tagline_en !== void 0 ? sanitizeText(raw.tagline_en, 220) : base.tagline_en,
+    primary_color: sanitizeHexColor(raw.primary_color, base.primary_color),
+    accent_color: sanitizeHexColor(raw.accent_color, base.accent_color),
+    secondary_color: sanitizeHexColor(raw.secondary_color, base.secondary_color),
+    logo_desktop_light: imgOrKeep(raw.logo_desktop_light, base.logo_desktop_light),
+    logo_desktop_dark: imgOrKeep(raw.logo_desktop_dark, base.logo_desktop_dark),
+    logo_mobile_light: imgOrKeep(raw.logo_mobile_light, base.logo_mobile_light),
+    logo_mobile_dark: imgOrKeep(raw.logo_mobile_dark, base.logo_mobile_dark),
+    seo_title_ar: raw.seo_title_ar !== void 0 ? sanitizeText(raw.seo_title_ar, 160) : base.seo_title_ar,
+    seo_title_en: raw.seo_title_en !== void 0 ? sanitizeText(raw.seo_title_en, 160) : base.seo_title_en,
+    seo_description_ar: raw.seo_description_ar !== void 0 ? sanitizeText(raw.seo_description_ar, 320) : base.seo_description_ar,
+    seo_description_en: raw.seo_description_en !== void 0 ? sanitizeText(raw.seo_description_en, 320) : base.seo_description_en,
+    seo_keywords: raw.seo_keywords !== void 0 ? sanitizeText(raw.seo_keywords, 320) : base.seo_keywords,
+    contact_phone: raw.contact_phone !== void 0 ? sanitizeText(raw.contact_phone, 40) : base.contact_phone,
+    contact_email: raw.contact_email !== void 0 ? sanitizeText(raw.contact_email, 160) : base.contact_email,
+    contact_address_ar: raw.contact_address_ar !== void 0 ? sanitizeText(raw.contact_address_ar, 200) : base.contact_address_ar,
+    contact_address_en: raw.contact_address_en !== void 0 ? sanitizeText(raw.contact_address_en, 200) : base.contact_address_en,
+    whatsapp_number: raw.whatsapp_number !== void 0 ? sanitizeText(raw.whatsapp_number, 30) : base.whatsapp_number,
+    facebook_url: raw.facebook_url !== void 0 ? sanitizeText(raw.facebook_url, 300) : base.facebook_url,
+    telegram_url: raw.telegram_url !== void 0 ? sanitizeText(raw.telegram_url, 300) : base.telegram_url,
+    youtube_url: raw.youtube_url !== void 0 ? sanitizeText(raw.youtube_url, 300) : base.youtube_url,
+    instagram_url: raw.instagram_url !== void 0 ? sanitizeText(raw.instagram_url, 300) : base.instagram_url,
+    store_activity: validActivities.has(raw.store_activity) ? raw.store_activity : base.store_activity,
+    pc_builder_enabled: typeof raw.pc_builder_enabled === "boolean" ? raw.pc_builder_enabled : base.pc_builder_enabled,
+    nav_items: navItems,
+    home_sections: homeSections
+  };
+}
+function sanitizePageBlocks(rawBlocks) {
+  if (!Array.isArray(rawBlocks)) return [];
+  const validTypes = /* @__PURE__ */ new Set(["hero", "richtext", "image_text", "pricing_grid", "cta_banner"]);
+  const validSizes = /* @__PURE__ */ new Set(["sm", "base", "lg", "xl", "2xl"]);
+  const validWeights = /* @__PURE__ */ new Set(["normal", "semibold", "bold", "extrabold"]);
+  return rawBlocks.slice(0, 30).map((b, idx) => ({
+    id: sanitizeText(b?.id, 60) || `blk-${Date.now()}-${idx + 1}`,
+    type: validTypes.has(b?.type) ? b.type : "richtext",
+    heading_ar: sanitizeText(b?.heading_ar, 240),
+    heading_en: sanitizeText(b?.heading_en, 240),
+    body_ar: sanitizeText(b?.body_ar, 4e3),
+    body_en: sanitizeText(b?.body_en, 4e3),
+    image_url: sanitizeText(b?.image_url, 1e3),
+    cta_label_ar: sanitizeText(b?.cta_label_ar, 80),
+    cta_label_en: sanitizeText(b?.cta_label_en, 80),
+    cta_link: sanitizeText(b?.cta_link, 300),
+    bg_color: sanitizeHexColor(b?.bg_color, "#ffffff"),
+    text_color: sanitizeHexColor(b?.text_color, "#0f172a"),
+    font_size: validSizes.has(b?.font_size) ? b.font_size : "base",
+    font_weight: validWeights.has(b?.font_weight) ? b.font_weight : "normal",
+    text_align: b?.text_align === "center" ? "center" : "start",
+    pricing_items: Array.isArray(b?.pricing_items) ? b.pricing_items.slice(0, 12).map((p, pIdx) => ({
+      id: sanitizeText(p?.id, 50) || `price-${idx}-${pIdx}`,
+      title_ar: sanitizeText(p?.title_ar, 120),
+      title_en: sanitizeText(p?.title_en, 120),
+      price_text: sanitizeText(p?.price_text, 60),
+      features_ar: sanitizeText(p?.features_ar, 1e3),
+      features_en: sanitizeText(p?.features_en, 1e3),
+      cta_label_ar: sanitizeText(p?.cta_label_ar, 60) || "\u0627\u0637\u0644\u0628 \u0627\u0644\u0622\u0646",
+      cta_label_en: sanitizeText(p?.cta_label_en, 60) || "Order Now",
+      cta_link: sanitizeText(p?.cta_link, 200) || "/",
+      highlight_color: sanitizeHexColor(p?.highlight_color, "#1CA3EC")
+    })) : []
+  }));
+}
+async function isCategoryAllowed(pool, categorySlug) {
+  const clean = categorySlug.trim().toLowerCase();
+  if (!clean) return false;
+  if (VALID_CATEGORIES.has(clean)) return true;
+  const res = await pool.query(
+    "SELECT id FROM categories WHERE slug = $1 OR filter_category = $1 LIMIT 1",
+    [clean]
+  );
+  return res.rows.length > 0;
+}
 function createApiRouter() {
   const router = express.Router();
   router.use(async (_req, res, next) => {
@@ -1692,6 +2704,79 @@ function createApiRouter() {
     } catch (error) {
       console.error("Delete payment method failed:", error);
       res.status(500).json({ error: "Failed to delete payment method" });
+    }
+  });
+  router.get("/admin/payments", requirePermission("manage_payments"), async (_req, res) => {
+    try {
+      const pool = getPool();
+      const [ordersRes, methodsRes] = await Promise.all([
+        pool.query(
+          `SELECT id, order_code, user_id, customer_name, customer_phone, customer_email,
+                  city, address, notes, payment_method, wallet_provider, sender_phone,
+                  tx_reference, payment_sender_name, payment_sender_phone, payment_screenshot_url,
+                  subtotal_egp, shipping_egp, total_egp, status, created_at
+           FROM orders
+           ORDER BY created_at DESC, id DESC`
+        ),
+        pool.query(
+          `SELECT * FROM payment_methods
+           WHERE LOWER(code) <> 'mobile_wallet'
+           ORDER BY sort_order ASC, id ASC`
+        )
+      ]);
+      const payments = ordersRes.rows || [];
+      const prepaidOrders = payments.filter((o) => String(o.payment_method || "").toLowerCase() !== "cod");
+      const codOrders = payments.filter((o) => String(o.payment_method || "").toLowerCase() === "cod");
+      const pendingReviewCount = prepaidOrders.filter(
+        (o) => String(o.status || "").toLowerCase() === "pending"
+      ).length;
+      const completedAmountEgp = payments.filter((o) => String(o.status || "").toLowerCase() !== "cancelled").reduce((sum, o) => sum + Number(o.total_egp || 0), 0);
+      res.json({
+        ok: true,
+        payments,
+        paymentMethods: methodsRes.rows || [],
+        summary: {
+          totalOrdersCount: payments.length,
+          prepaidCount: prepaidOrders.length,
+          codCount: codOrders.length,
+          pendingReviewCount,
+          completedAmountEgp
+        }
+      });
+    } catch (error) {
+      console.error("Admin payments load failed:", error);
+      res.status(500).json({ error: "Failed to load payment records" });
+    }
+  });
+  router.patch("/admin/payments/:orderId/status", requirePermission("manage_payments"), async (req, res) => {
+    try {
+      const orderId = Number(req.params.orderId);
+      const status = sanitizeText(req.body?.status, 30);
+      if (!Number.isInteger(orderId) || orderId <= 0 || !VALID_ORDER_STATUSES.has(status)) {
+        res.status(400).json({ error: "Valid order ID and payment review status are required." });
+        return;
+      }
+      const pool = getPool();
+      const updated = await pool.query("UPDATE orders SET status = $1 WHERE id = $2 RETURNING *", [status, orderId]);
+      if (updated.rows.length === 0) {
+        res.status(404).json({ error: "Order payment record not found" });
+        return;
+      }
+      const updatedOrder = updated.rows[0];
+      void createAndDispatchNotification({
+        targetRole: "customer",
+        targetUserId: updatedOrder.user_id ?? null,
+        eventType: "order_status",
+        titleAr: `\u062A\u062D\u062F\u064A\u062B \u062D\u0627\u0644\u0629 \u0627\u0644\u062F\u0641\u0639 \u0644\u0644\u0637\u0644\u0628 ${updatedOrder.order_code}`,
+        titleEn: `Payment status updated for ${updatedOrder.order_code}`,
+        bodyAr: status === "confirmed" ? "\u062A\u0645 \u062A\u0623\u0643\u064A\u062F \u0627\u0644\u062F\u0641\u0639 \u0648\u062C\u0627\u0631\u064A \u062A\u062C\u0647\u064A\u0632 \u0637\u0644\u0628\u0643" : status === "cancelled" ? "\u062A\u0645 \u0625\u0644\u063A\u0627\u0621 \u0627\u0644\u0637\u0644\u0628 \u0648\u0645\u0631\u0627\u062C\u0639\u0629 \u0639\u0645\u0644\u064A\u0629 \u0627\u0644\u062F\u0641\u0639" : `\u062D\u0627\u0644\u0629 \u0627\u0644\u0637\u0644\u0628 \u0627\u0644\u062D\u0627\u0644\u064A\u0629: ${status}`,
+        bodyEn: `Your order payment/order status is now: ${status}`,
+        linkUrl: "/account"
+      });
+      res.json({ ok: true, order: updatedOrder });
+    } catch (error) {
+      console.error("Update payment order status failed:", error);
+      res.status(500).json({ error: "Failed to update payment order status" });
     }
   });
   router.post("/auth/register", async (req, res) => {
@@ -1981,6 +3066,7 @@ function createApiRouter() {
       const pool = getPool();
       const perms = normalizePermissions(req.authUser?.permissions, req.authUser?.role || "staff");
       const canOrders = perms.manage_orders;
+      const canPayments = perms.manage_payments;
       const canChat = perms.manage_chat;
       const canProducts = perms.manage_products;
       const canCustomers = perms.view_customers;
@@ -1990,12 +3076,17 @@ function createApiRouter() {
                   SUM(CASE WHEN in_stock = false THEN 1 ELSE 0 END) AS out_of_stock
            FROM products`
         ),
-        canOrders ? pool.query("SELECT id, order_code, customer_name, status, total_egp, created_at FROM orders ORDER BY created_at DESC LIMIT 30") : Promise.resolve({ rows: [] }),
+        canOrders || canPayments ? pool.query(
+          "SELECT id, order_code, customer_name, payment_method, status, total_egp, created_at FROM orders ORDER BY created_at DESC LIMIT 30"
+        ) : Promise.resolve({ rows: [] }),
         canChat ? pool.query("SELECT id, room_code, customer_name, status, last_message_at FROM chat_rooms ORDER BY last_message_at DESC LIMIT 20") : Promise.resolve({ rows: [] }),
         canCustomers ? pool.query("SELECT COUNT(*) AS count FROM users WHERE role = 'customer'") : Promise.resolve({ rows: [{ count: "0" }] })
       ]);
-      const pendingOrders = ordersRes.rows.filter((o) => o.status === "pending");
-      const shippingOrders = ordersRes.rows.filter((o) => o.status === "shipped" || o.status === "confirmed");
+      const pendingOrders = canOrders ? ordersRes.rows.filter((o) => o.status === "pending") : [];
+      const shippingOrders = canOrders ? ordersRes.rows.filter((o) => o.status === "shipped" || o.status === "confirmed") : [];
+      const pendingPrepaidPayments = canPayments ? ordersRes.rows.filter(
+        (o) => o.status === "pending" && String(o.payment_method || "").toLowerCase() !== "cod"
+      ) : [];
       const openChats = chatsRes.rows.filter((c) => c.status !== "closed");
       const alerts = [];
       for (const o of pendingOrders.slice(0, 6)) {
@@ -2008,6 +3099,18 @@ function createApiRouter() {
           subtitleEn: `${o.customer_name} \xB7 ${Number(o.total_egp || 0).toLocaleString("en-US")} EGP`,
           targetTab: "orders",
           createdAt: o.created_at
+        });
+      }
+      for (const p of pendingPrepaidPayments.slice(0, 4)) {
+        alerts.push({
+          id: `payment-review-${p.id}`,
+          type: "order_new",
+          titleAr: `\u0645\u0631\u0627\u062C\u0639\u0629 \u062F\u0641\u0639 ${p.order_code}`,
+          titleEn: `Payment review ${p.order_code}`,
+          subtitleAr: `${p.customer_name} \xB7 ${p.payment_method} \xB7 ${Number(p.total_egp || 0).toLocaleString("en-US")} EGP`,
+          subtitleEn: `${p.customer_name} \xB7 ${p.payment_method}`,
+          targetTab: "payments",
+          createdAt: p.created_at
         });
       }
       for (const o of shippingOrders.slice(0, 4)) {
@@ -2026,11 +3129,11 @@ function createApiRouter() {
         alerts.push({
           id: `chat-open-${c.id}`,
           type: "chat_open",
-          titleAr: `\u0645\u062D\u0627\u062F\u062B\u0629 \u0645\u0641\u062A\u0648\u062D\u0629: ${c.customer_name}`,
-          titleEn: `Open chat: ${c.customer_name}`,
+          titleAr: `\u0631\u0633\u0627\u0644\u0629 / \u0645\u062D\u0627\u062F\u062B\u0629 \u0645\u0641\u062A\u0648\u062D\u0629: ${c.customer_name}`,
+          titleEn: `Open message thread: ${c.customer_name}`,
           subtitleAr: c.room_code,
           subtitleEn: c.room_code,
-          targetTab: "chat",
+          targetTab: "messages",
           createdAt: c.last_message_at
         });
       }
@@ -2048,11 +3151,13 @@ function createApiRouter() {
         });
       }
       res.json({
+        ok: true,
         summary: {
           totalProducts: Number(productsRes.rows[0]?.count ?? 0),
           outOfStockCount,
           pendingOrdersCount: pendingOrders.length,
           shippingOrdersCount: shippingOrders.length,
+          pendingPaymentsCount: pendingPrepaidPayments.length,
           openChatsCount: openChats.length,
           registeredCustomersCount: Number(customersRes.rows[0]?.count ?? 0)
         },
@@ -2265,9 +3370,34 @@ function createApiRouter() {
       const search = sanitizeText(req.query.search, 120);
       const conditions = [];
       const params = [];
-      if (category && category !== "all" && VALID_CATEGORIES.has(category)) {
-        params.push(category);
-        conditions.push(`category = $${params.length}`);
+      if (category && category !== "all") {
+        const poolCatRes = await pool.query("SELECT slug, filter_category, filter_keywords FROM categories WHERE slug = $1 LIMIT 1", [
+          category.toLowerCase()
+        ]);
+        const dynamicCat = poolCatRes.rows[0];
+        if (dynamicCat && dynamicCat.filter_keywords) {
+          const keywords = dynamicCat.filter_keywords.split(/[,|]+/).map((k) => k.trim()).filter(Boolean);
+          const baseCat = (dynamicCat.filter_category || "").trim().toLowerCase();
+          if (baseCat && baseCat !== "all") {
+            params.push(baseCat);
+            const catIdx = params.length;
+            params.push(dynamicCat.slug);
+            const slugIdx = params.length;
+            if (keywords.length > 0) {
+              const kwConds = keywords.map((kw) => {
+                params.push(`%${kw}%`);
+                const i = params.length;
+                return `(name_en ILIKE $${i} OR name_ar ILIKE $${i} OR specs_en ILIKE $${i} OR specs_ar ILIKE $${i} OR gpu ILIKE $${i} OR cpu ILIKE $${i} OR model_tag ILIKE $${i})`;
+              });
+              conditions.push(`(category = $${slugIdx} OR (category = $${catIdx} AND (${kwConds.join(" OR ")})))`);
+            } else {
+              conditions.push(`(category = $${slugIdx} OR category = $${catIdx})`);
+            }
+          }
+        } else {
+          params.push(category.toLowerCase());
+          conditions.push(`LOWER(category) = $${params.length}`);
+        }
       }
       if (search) {
         params.push(`%${search}%`);
@@ -2328,8 +3458,10 @@ function createApiRouter() {
       const hasExplicitImageUrl = req.body?.image_url !== void 0;
       const rawImageUrl = sanitizeText(req.body?.image_url, 2e3);
       const image_url = hasExplicitImageUrl ? rawImageUrl === "" ? "" : isValidImageUrl(rawImageUrl) ? rawImageUrl : "/src/assets/images/gaming_laptop_studio_1796425693713.jpg" : "/src/assets/images/gaming_laptop_studio_1796425693713.jpg";
-      const sku = sanitizeText(req.body?.sku, 40) || `BS-${Date.now().toString(36).toUpperCase()}-${crypto2.randomBytes(2).toString("hex").toUpperCase()}`;
-      if (!name_en || !VALID_CATEGORIES.has(category) || !brand || !Number.isFinite(price_egp) || price_egp <= 0) {
+      const sku = sanitizeText(req.body?.sku, 40) || `BS-${Date.now().toString(36).toUpperCase()}-${crypto3.randomBytes(2).toString("hex").toUpperCase()}`;
+      const pool = getPool();
+      const catAllowed = await isCategoryAllowed(pool, category);
+      if (!name_en || !catAllowed || !brand || !Number.isFinite(price_egp) || price_egp <= 0) {
         res.status(400).json({
           error: "Valid product name, category, brand, and positive price in EGP are required."
         });
@@ -2353,7 +3485,6 @@ function createApiRouter() {
       const gaming_score = manualGaming ?? estimated.gaming_score;
       const productivity_score = manualProd ?? estimated.productivity_score;
       const performance_tier = VALID_TIERS.has(requestedTier) ? requestedTier : getTierFromScore(benchmark_score);
-      const pool = getPool();
       const inserted = await pool.query(
         `INSERT INTO products (
           sku, name_en, name_ar, specs_en, specs_ar, category, brand,
@@ -2421,7 +3552,8 @@ function createApiRouter() {
       const specs_ar = req.body?.specs_ar ? sanitizeText(req.body.specs_ar, 300) : current.specs_ar;
       const brand = req.body?.brand ? sanitizeText(req.body.brand, 60) : current.brand;
       const model_tag = req.body?.model_tag !== void 0 ? sanitizeText(req.body.model_tag, 40) : current.model_tag;
-      const category = req.body?.category && VALID_CATEGORIES.has(req.body.category) ? req.body.category : current.category;
+      const requestedCategory = sanitizeText(req.body?.category, 40).toLowerCase();
+      const category = requestedCategory && await isCategoryAllowed(pool, requestedCategory) ? requestedCategory : current.category;
       const condition = req.body?.condition === "Used" || req.body?.condition === "New" ? req.body.condition : current.condition;
       const hasExplicitImageUrl = req.body?.image_url !== void 0;
       const rawImageUrl = hasExplicitImageUrl ? sanitizeText(req.body?.image_url, 2e3) : current.image_url;
@@ -2623,7 +3755,7 @@ function createApiRouter() {
         });
       }
       const totals = calculateOrderTotals(resolvedItems, city, couponCode);
-      const orderCode = `PZ-${Date.now().toString().slice(-6)}-${crypto2.randomInt(100, 999)}`;
+      const orderCode = `PZ-${Date.now().toString().slice(-6)}-${crypto3.randomInt(100, 999)}`;
       const storedTxReference = paymentMethod === "visa_mastercard" ? [cardLast4 ? `CARD ****${cardLast4}` : "VISA/MASTERCARD", txReferenceInput].filter(Boolean).join(" \xB7 ") : txReferenceInput;
       const orderInsert = await pool.query(
         `INSERT INTO orders (
@@ -2674,6 +3806,27 @@ function createApiRouter() {
           ]
         );
         insertedItems.push(itemRes.rows[0]);
+      }
+      void createAndDispatchNotification({
+        targetRole: "admin_staff",
+        eventType: "new_order",
+        titleAr: `\u0637\u0644\u0628 \u062C\u062F\u064A\u062F ${orderCode}`,
+        titleEn: `New Order ${orderCode}`,
+        bodyAr: `${customerName} \xB7 ${totals.totalEgp.toLocaleString("en-US")} \u062C.\u0645`,
+        bodyEn: `${customerName} \xB7 ${totals.totalEgp.toLocaleString("en-US")} EGP`,
+        linkUrl: "/admin"
+      });
+      if (req.authUser?.userId) {
+        void createAndDispatchNotification({
+          targetRole: "customer",
+          targetUserId: req.authUser.userId,
+          eventType: "order_status",
+          titleAr: `\u062A\u0645 \u0627\u0633\u062A\u0644\u0627\u0645 \u0637\u0644\u0628\u0643 ${orderCode}`,
+          titleEn: `Order ${orderCode} Received`,
+          bodyAr: `\u062A\u0645 \u062A\u0623\u0643\u064A\u062F \u062A\u0633\u062C\u064A\u0644 \u0637\u0644\u0628\u0643 \u0628\u0646\u062C\u0627\u062D \u0628\u0642\u064A\u0645\u0629 ${totals.totalEgp.toLocaleString("en-US")} \u062C.\u0645`,
+          bodyEn: `Your order of ${totals.totalEgp.toLocaleString("en-US")} EGP has been placed.`,
+          linkUrl: "/account"
+        });
       }
       res.status(201).json({
         order: {
@@ -2763,7 +3916,25 @@ function createApiRouter() {
         res.status(404).json({ error: "Order not found" });
         return;
       }
-      res.json({ order: updated.rows[0] });
+      const updatedOrder = updated.rows[0];
+      const statusArMap = {
+        pending: "\u0637\u0644\u0628 \u062C\u062F\u064A\u062F / \u0642\u064A\u062F \u0627\u0644\u0645\u0631\u0627\u062C\u0639\u0629",
+        confirmed: "\u0642\u064A\u062F \u0627\u0644\u062A\u062C\u0647\u064A\u0632",
+        shipped: "\u0642\u064A\u062F \u0627\u0644\u0634\u062D\u0646 \u0648\u0641\u064A \u0627\u0644\u0637\u0631\u064A\u0642 \u0625\u0644\u064A\u0643",
+        delivered: "\u062A\u0645 \u0627\u0644\u062A\u0633\u0644\u064A\u0645 \u0628\u0646\u062C\u0627\u062D",
+        cancelled: "\u062A\u0645 \u0625\u0644\u063A\u0627\u0621 \u0627\u0644\u0637\u0644\u0628"
+      };
+      void createAndDispatchNotification({
+        targetRole: "customer",
+        targetUserId: updatedOrder.user_id ?? null,
+        eventType: "order_status",
+        titleAr: `\u062A\u062D\u062F\u064A\u062B \u062D\u0627\u0644\u0629 \u0627\u0644\u0637\u0644\u0628 ${updatedOrder.order_code}`,
+        titleEn: `Order ${updatedOrder.order_code} Update`,
+        bodyAr: `\u0623\u0635\u0628\u062D\u062A \u062D\u0627\u0644\u0629 \u0637\u0644\u0628\u0643 \u0627\u0644\u0622\u0646: ${statusArMap[status] || status}`,
+        bodyEn: `Your order status is now: ${status}`,
+        linkUrl: "/account"
+      });
+      res.json({ order: updatedOrder });
     } catch (error) {
       console.error("Update order status failed:", error);
       res.status(500).json({ error: "Failed to update order status" });
@@ -2865,7 +4036,7 @@ function createApiRouter() {
           res.status(404).json({ error: "Chat room not found." });
           return;
         }
-        roomCode = roomCode || `ROOM-${crypto2.randomBytes(4).toString("hex").toUpperCase()}`;
+        roomCode = roomCode || `ROOM-${crypto3.randomBytes(4).toString("hex").toUpperCase()}`;
         const createdRoom = await pool.query(
           `INSERT INTO chat_rooms (room_code, user_id, customer_name, customer_phone, status)
            VALUES ($1, $2, $3, $4, 'open')
@@ -2894,6 +4065,29 @@ function createApiRouter() {
         "UPDATE chat_rooms SET last_message_at = CURRENT_TIMESTAMP, status = $1 WHERE id = $2",
         [requestedSenderType === "customer" ? "open" : room.status, room.id]
       );
+      if (requestedSenderType === "customer") {
+        void createAndDispatchNotification({
+          targetRole: "admin_staff",
+          eventType: "new_chat",
+          titleAr: `\u0631\u0633\u0627\u0644\u0629 \u062C\u062F\u064A\u062F\u0629 \u0645\u0646 ${customerName}`,
+          titleEn: `New message from ${customerName}`,
+          bodyAr: messageText.slice(0, 120),
+          bodyEn: messageText.slice(0, 120),
+          linkUrl: "/admin"
+        });
+      } else {
+        void createAndDispatchNotification({
+          targetRole: "customer",
+          targetUserId: room.user_id ?? null,
+          targetRoomCode: room.room_code,
+          eventType: "chat_reply",
+          titleAr: `\u0631\u062F \u062C\u062F\u064A\u062F \u0645\u0646 \u062E\u062F\u0645\u0629 \u0639\u0645\u0644\u0627\u0621 \u0627\u0644\u0645\u062A\u062C\u0631`,
+          titleEn: `New Reply from Store Support`,
+          bodyAr: messageText.slice(0, 120),
+          bodyEn: messageText.slice(0, 120),
+          linkUrl: "/"
+        });
+      }
       res.status(201).json({
         roomCode: room.room_code,
         room,
@@ -3016,7 +4210,7 @@ function createApiRouter() {
     },
     filename: (_req, file, cb) => {
       const ext = path2.extname(file.originalname) || ".jpg";
-      const uniqueName = `prod-${Date.now()}-${crypto2.randomBytes(4).toString("hex")}${ext}`;
+      const uniqueName = `prod-${Date.now()}-${crypto3.randomBytes(4).toString("hex")}${ext}`;
       cb(null, uniqueName);
     }
   });
@@ -3032,17 +4226,709 @@ function createApiRouter() {
       }
     }
   });
-  router.post("/admin/upload-image", requirePermission("manage_products"), upload.single("image"), (req, res) => {
+  router.post(
+    "/admin/upload-image",
+    requireAnyPermission("manage_products", "manage_settings"),
+    upload.single("image"),
+    (req, res) => {
+      try {
+        if (!req.file) {
+          res.status(400).json({ error: "No image file uploaded." });
+          return;
+        }
+        const imageUrl = `/uploads/products/${req.file.filename}`;
+        res.status(201).json({ imageUrl });
+      } catch (error) {
+        console.error("Image upload failed:", error);
+        res.status(500).json({ error: error.message || "Image upload failed" });
+      }
+    }
+  );
+  router.get("/site-config", async (_req, res) => {
     try {
-      if (!req.file) {
-        res.status(400).json({ error: "No image file uploaded." });
+      const pool = getPool();
+      const [settingsRes, catsRes, brandsRes, pagesRes] = await Promise.all([
+        pool.query("SELECT config_json FROM site_settings WHERE id = 1"),
+        pool.query("SELECT * FROM categories WHERE is_active = true ORDER BY sort_order ASC, id ASC"),
+        pool.query("SELECT * FROM brands WHERE is_active = true ORDER BY sort_order ASC, id ASC"),
+        pool.query(
+          "SELECT id, slug, title_ar, title_en, is_published, show_in_footer, sort_order FROM pages WHERE is_published = true ORDER BY sort_order ASC, id ASC"
+        )
+      ]);
+      const rawCfg = parseJsonSafe(settingsRes.rows[0]?.config_json, {});
+      const settings = sanitizeSiteSettingsInput(rawCfg, DEFAULT_SITE_SETTINGS);
+      res.json({
+        settings,
+        categories: catsRes.rows,
+        brands: brandsRes.rows,
+        pages: pagesRes.rows
+      });
+    } catch (error) {
+      console.error("Load site config failed:", error);
+      res.status(500).json({ error: "Failed to load site configuration" });
+    }
+  });
+  router.get("/admin/site-settings", requirePermission("manage_settings"), async (_req, res) => {
+    try {
+      const pool = getPool();
+      const settingsRes = await pool.query(
+        "SELECT config_json FROM site_settings WHERE id = 1"
+      );
+      const rawCfg = parseJsonSafe(settingsRes.rows[0]?.config_json, {});
+      res.json({ settings: sanitizeSiteSettingsInput(rawCfg, DEFAULT_SITE_SETTINGS) });
+    } catch (error) {
+      console.error("Get admin site settings failed:", error);
+      res.status(500).json({ error: "Failed to load site settings" });
+    }
+  });
+  const updateSiteSettingsHandler = async (req, res) => {
+    try {
+      const pool = getPool();
+      const existingRes = await pool.query(
+        "SELECT config_json FROM site_settings WHERE id = 1"
+      );
+      const current = sanitizeSiteSettingsInput(
+        parseJsonSafe(existingRes.rows[0]?.config_json, {}),
+        DEFAULT_SITE_SETTINGS
+      );
+      const nextSettings = sanitizeSiteSettingsInput(req.body?.settings ?? req.body, current);
+      await pool.query(
+        `INSERT INTO site_settings (id, config_json, updated_at)
+         VALUES (1, $1, CURRENT_TIMESTAMP)
+         ON CONFLICT (id) DO UPDATE
+         SET config_json = EXCLUDED.config_json, updated_at = CURRENT_TIMESTAMP`,
+        [JSON.stringify(nextSettings)]
+      );
+      res.json({ settings: nextSettings });
+    } catch (error) {
+      console.error("Update site settings failed:", error);
+      res.status(500).json({ error: "Failed to update site settings" });
+    }
+  };
+  router.put("/admin/site-settings", requirePermission("manage_settings"), updateSiteSettingsHandler);
+  router.patch("/admin/site-settings", requirePermission("manage_settings"), updateSiteSettingsHandler);
+  router.get("/categories", async (_req, res) => {
+    try {
+      const pool = getPool();
+      const result = await pool.query(
+        "SELECT * FROM categories WHERE is_active = true ORDER BY sort_order ASC, id ASC"
+      );
+      res.json({ ok: true, categories: result.rows || [] });
+    } catch (error) {
+      console.error("List categories failed:", error);
+      res.status(500).json({ error: "Failed to load categories" });
+    }
+  });
+  router.get(
+    "/admin/categories",
+    requireAnyPermission("manage_products", "manage_settings"),
+    async (_req, res) => {
+      try {
+        const pool = getPool();
+        const [catsRes, productsRes] = await Promise.all([
+          pool.query("SELECT * FROM categories ORDER BY sort_order ASC, id ASC"),
+          pool.query("SELECT category FROM products")
+        ]);
+        const countsBySlug = /* @__PURE__ */ new Map();
+        for (const p of productsRes.rows || []) {
+          const key = String(p.category || "").trim().toLowerCase();
+          if (key) countsBySlug.set(key, (countsBySlug.get(key) || 0) + 1);
+        }
+        const categories = (catsRes.rows || []).map((c) => {
+          const slugKey = String(c.slug || "").trim().toLowerCase();
+          const filterKey = String(c.filter_category || "").trim().toLowerCase();
+          const directCount = countsBySlug.get(slugKey) || 0;
+          const fallbackCount = filterKey && filterKey !== slugKey ? countsBySlug.get(filterKey) || 0 : 0;
+          return {
+            ...c,
+            product_count: directCount > 0 ? directCount : fallbackCount
+          };
+        });
+        res.json({ ok: true, categories });
+      } catch (error) {
+        console.error("Admin categories failed:", error);
+        res.status(500).json({ error: "Failed to load categories" });
+      }
+    }
+  );
+  router.post(
+    "/admin/categories",
+    requireAnyPermission("manage_products", "manage_settings"),
+    async (req, res) => {
+      try {
+        const name_ar = sanitizeText(req.body?.name_ar, 120);
+        const name_en = sanitizeText(req.body?.name_en, 120) || name_ar;
+        const { slug, routePath } = normalizeCategorySlug(req.body?.slug || name_en || name_ar);
+        const image_url = sanitizeText(req.body?.image_url, 1e3);
+        const filter_category = sanitizeText(req.body?.filter_category, 60) || slug;
+        const filter_keywords = sanitizeText(req.body?.filter_keywords, 300);
+        const show_in_nav = req.body?.show_in_nav !== false;
+        const is_active = req.body?.is_active !== false;
+        const sort_order = Math.max(0, Math.round(Number(req.body?.sort_order ?? 10) || 10));
+        if (!name_ar) {
+          res.status(400).json({ error: "Category Arabic name is required." });
+          return;
+        }
+        const pool = getPool();
+        const dup = await pool.query("SELECT id FROM categories WHERE slug = $1", [slug]);
+        if (dup.rows.length > 0) {
+          res.status(409).json({ error: "Category slug already exists." });
+          return;
+        }
+        const inserted = await pool.query(
+          `INSERT INTO categories (slug, route_path, name_ar, name_en, image_url, filter_category, filter_keywords, show_in_nav, is_active, sort_order)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+           RETURNING *`,
+          [slug, routePath, name_ar, name_en, image_url, filter_category, filter_keywords, show_in_nav, is_active, sort_order]
+        );
+        res.status(201).json({ ok: true, category: inserted.rows[0] });
+      } catch (error) {
+        console.error("Create category failed:", error);
+        res.status(500).json({ error: "Failed to create category" });
+      }
+    }
+  );
+  const updateCategoryHandler = async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ error: "Invalid category ID" });
         return;
       }
-      const imageUrl = `/uploads/products/${req.file.filename}`;
-      res.status(201).json({ imageUrl });
+      const pool = getPool();
+      const existing = await pool.query("SELECT * FROM categories WHERE id = $1", [id]);
+      if (existing.rows.length === 0) {
+        res.status(404).json({ error: "Category not found" });
+        return;
+      }
+      const cur = existing.rows[0];
+      const name_ar = req.body?.name_ar !== void 0 ? sanitizeText(req.body.name_ar, 120) || cur.name_ar : cur.name_ar;
+      const name_en = req.body?.name_en !== void 0 ? sanitizeText(req.body.name_en, 120) || name_ar : cur.name_en;
+      const slugObj = req.body?.slug !== void 0 ? normalizeCategorySlug(req.body.slug) : { slug: cur.slug, routePath: cur.route_path };
+      if (slugObj.slug !== cur.slug) {
+        const dup = await pool.query(
+          "SELECT id FROM categories WHERE slug = $1 AND id <> $2",
+          [slugObj.slug, id]
+        );
+        if (dup.rows.length > 0) {
+          res.status(409).json({ error: "Another category already uses this slug." });
+          return;
+        }
+      }
+      const image_url = req.body?.image_url !== void 0 ? sanitizeText(req.body.image_url, 1e3) : cur.image_url;
+      let filter_category = req.body?.filter_category !== void 0 ? sanitizeText(req.body.filter_category, 60) : cur.filter_category;
+      if (slugObj.slug !== cur.slug && (!filter_category || filter_category === cur.slug)) {
+        filter_category = slugObj.slug;
+      }
+      const filter_keywords = req.body?.filter_keywords !== void 0 ? sanitizeText(req.body.filter_keywords, 300) : cur.filter_keywords;
+      const show_in_nav = typeof req.body?.show_in_nav === "boolean" ? req.body.show_in_nav : cur.show_in_nav;
+      const is_active = typeof req.body?.is_active === "boolean" ? req.body.is_active : cur.is_active;
+      const sort_order = req.body?.sort_order !== void 0 ? Math.max(0, Math.round(Number(req.body.sort_order) || 0)) : cur.sort_order;
+      const updated = await pool.query(
+        `UPDATE categories
+         SET slug = $1, route_path = $2, name_ar = $3, name_en = $4, image_url = $5,
+             filter_category = $6, filter_keywords = $7, show_in_nav = $8, is_active = $9, sort_order = $10
+         WHERE id = $11
+         RETURNING *`,
+        [slugObj.slug, slugObj.routePath, name_ar, name_en, image_url, filter_category, filter_keywords, show_in_nav, is_active, sort_order, id]
+      );
+      if (slugObj.slug !== cur.slug) {
+        await pool.query("UPDATE products SET category = $1 WHERE LOWER(category) = LOWER($2)", [
+          slugObj.slug,
+          cur.slug
+        ]);
+      }
+      res.json({ ok: true, category: updated.rows[0] });
     } catch (error) {
-      console.error("Image upload failed:", error);
-      res.status(500).json({ error: error.message || "Image upload failed" });
+      console.error("Update category failed:", error);
+      res.status(500).json({ error: "Failed to update category" });
+    }
+  };
+  router.patch("/admin/categories/:id", requireAnyPermission("manage_products", "manage_settings"), updateCategoryHandler);
+  router.put("/admin/categories/:id", requireAnyPermission("manage_products", "manage_settings"), updateCategoryHandler);
+  router.delete(
+    "/admin/categories/:id",
+    requireAnyPermission("manage_products", "manage_settings"),
+    async (req, res) => {
+      try {
+        const id = Number(req.params.id);
+        if (!Number.isInteger(id) || id <= 0) {
+          res.status(400).json({ error: "Invalid category ID" });
+          return;
+        }
+        const pool = getPool();
+        const existing = await pool.query(
+          "SELECT id, slug FROM categories WHERE id = $1",
+          [id]
+        );
+        if (existing.rows.length === 0) {
+          res.status(404).json({ error: "Category not found" });
+          return;
+        }
+        const deletedSlug = existing.rows[0].slug;
+        await pool.query("DELETE FROM categories WHERE id = $1", [id]);
+        const detachedRes = await pool.query(
+          "UPDATE products SET category = 'uncategorized' WHERE LOWER(category) = LOWER($1)",
+          [deletedSlug]
+        );
+        res.json({
+          ok: true,
+          deletedId: id,
+          deletedSlug,
+          affectedProductsCount: Number(detachedRes.rowCount ?? 0)
+        });
+      } catch (error) {
+        console.error("Delete category failed:", error);
+        res.status(500).json({ error: "Failed to delete category" });
+      }
+    }
+  );
+  router.get("/brands", async (_req, res) => {
+    try {
+      const pool = getPool();
+      const result = await pool.query(
+        "SELECT * FROM brands WHERE is_active = true ORDER BY sort_order ASC, id ASC"
+      );
+      res.json({ brands: result.rows });
+    } catch (error) {
+      console.error("List brands failed:", error);
+      res.status(500).json({ error: "Failed to load brands" });
+    }
+  });
+  router.get(
+    "/admin/brands",
+    requireAnyPermission("manage_products", "manage_settings"),
+    async (_req, res) => {
+      try {
+        const pool = getPool();
+        const result = await pool.query("SELECT * FROM brands ORDER BY sort_order ASC, id ASC");
+        res.json({ brands: result.rows });
+      } catch (error) {
+        console.error("Admin brands failed:", error);
+        res.status(500).json({ error: "Failed to load brands" });
+      }
+    }
+  );
+  router.post(
+    "/admin/brands",
+    requireAnyPermission("manage_products", "manage_settings"),
+    async (req, res) => {
+      try {
+        const name_ar = sanitizeText(req.body?.name_ar, 120);
+        const name_en = sanitizeText(req.body?.name_en, 120) || name_ar;
+        const { slug, routePath } = normalizeBrandSlug(req.body?.slug || name_en || name_ar);
+        const description_ar = sanitizeText(req.body?.description_ar, 400);
+        const description_en = sanitizeText(req.body?.description_en, 400) || description_ar;
+        const logo_url = sanitizeText(req.body?.logo_url, 1e3);
+        const featured_category = sanitizeText(req.body?.featured_category, 60);
+        const is_active = req.body?.is_active !== false;
+        const sort_order = Math.max(0, Math.round(Number(req.body?.sort_order ?? 10) || 10));
+        if (!name_ar) {
+          res.status(400).json({ error: "Brand name is required." });
+          return;
+        }
+        const pool = getPool();
+        const dup = await pool.query("SELECT id FROM brands WHERE slug = $1", [slug]);
+        if (dup.rows.length > 0) {
+          res.status(409).json({ error: "Brand slug already exists." });
+          return;
+        }
+        const inserted = await pool.query(
+          `INSERT INTO brands (slug, route_path, name_ar, name_en, description_ar, description_en, logo_url, featured_category, is_active, sort_order)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+           RETURNING *`,
+          [slug, routePath, name_ar, name_en, description_ar, description_en, logo_url, featured_category, is_active, sort_order]
+        );
+        res.status(201).json({ brand: inserted.rows[0] });
+      } catch (error) {
+        console.error("Create brand failed:", error);
+        res.status(500).json({ error: "Failed to create brand" });
+      }
+    }
+  );
+  const updateBrandHandler = async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ error: "Invalid brand ID" });
+        return;
+      }
+      const pool = getPool();
+      const existing = await pool.query("SELECT * FROM brands WHERE id = $1", [id]);
+      if (existing.rows.length === 0) {
+        res.status(404).json({ error: "Brand not found" });
+        return;
+      }
+      const cur = existing.rows[0];
+      const name_ar = req.body?.name_ar !== void 0 ? sanitizeText(req.body.name_ar, 120) || cur.name_ar : cur.name_ar;
+      const name_en = req.body?.name_en !== void 0 ? sanitizeText(req.body.name_en, 120) || name_ar : cur.name_en;
+      const slugObj = req.body?.slug !== void 0 ? normalizeBrandSlug(req.body.slug) : { slug: cur.slug, routePath: cur.route_path };
+      const description_ar = req.body?.description_ar !== void 0 ? sanitizeText(req.body.description_ar, 400) : cur.description_ar;
+      const description_en = req.body?.description_en !== void 0 ? sanitizeText(req.body.description_en, 400) : cur.description_en;
+      const logo_url = req.body?.logo_url !== void 0 ? sanitizeText(req.body.logo_url, 1e3) : cur.logo_url;
+      const featured_category = req.body?.featured_category !== void 0 ? sanitizeText(req.body.featured_category, 60) : cur.featured_category;
+      const is_active = typeof req.body?.is_active === "boolean" ? req.body.is_active : cur.is_active;
+      const sort_order = req.body?.sort_order !== void 0 ? Math.max(0, Math.round(Number(req.body.sort_order) || 0)) : cur.sort_order;
+      const updated = await pool.query(
+        `UPDATE brands
+         SET slug = $1, route_path = $2, name_ar = $3, name_en = $4, description_ar = $5,
+             description_en = $6, logo_url = $7, featured_category = $8, is_active = $9, sort_order = $10
+         WHERE id = $11
+         RETURNING *`,
+        [slugObj.slug, slugObj.routePath, name_ar, name_en, description_ar, description_en, logo_url, featured_category, is_active, sort_order, id]
+      );
+      res.json({ brand: updated.rows[0] });
+    } catch (error) {
+      console.error("Update brand failed:", error);
+      res.status(500).json({ error: "Failed to update brand" });
+    }
+  };
+  router.patch("/admin/brands/:id", requireAnyPermission("manage_products", "manage_settings"), updateBrandHandler);
+  router.put("/admin/brands/:id", requireAnyPermission("manage_products", "manage_settings"), updateBrandHandler);
+  router.delete(
+    "/admin/brands/:id",
+    requireAnyPermission("manage_products", "manage_settings"),
+    async (req, res) => {
+      try {
+        const id = Number(req.params.id);
+        if (!Number.isInteger(id) || id <= 0) {
+          res.status(400).json({ error: "Invalid brand ID" });
+          return;
+        }
+        const pool = getPool();
+        const deleted = await pool.query("DELETE FROM brands WHERE id = $1 RETURNING id", [id]);
+        if (deleted.rows.length === 0) {
+          res.status(404).json({ error: "Brand not found" });
+          return;
+        }
+        res.json({ ok: true, deletedId: id });
+      } catch (error) {
+        console.error("Delete brand failed:", error);
+        res.status(500).json({ error: "Failed to delete brand" });
+      }
+    }
+  );
+  router.get("/pages", async (_req, res) => {
+    try {
+      const pool = getPool();
+      const result = await pool.query(
+        "SELECT id, slug, title_ar, title_en, is_published, show_in_footer, sort_order FROM pages WHERE is_published = true ORDER BY sort_order ASC, id ASC"
+      );
+      res.json({ pages: result.rows });
+    } catch (error) {
+      console.error("List pages failed:", error);
+      res.status(500).json({ error: "Failed to load pages" });
+    }
+  });
+  router.get("/pages/:slug", async (req, res) => {
+    try {
+      const slug = normalizePageSlug(req.params.slug);
+      const pool = getPool();
+      const result = await pool.query("SELECT * FROM pages WHERE slug = $1 LIMIT 1", [slug]);
+      const row = result.rows[0];
+      if (!row) {
+        res.status(404).json({ error: "Page not found" });
+        return;
+      }
+      const isStaffAdmin = req.authUser?.role === "admin" || req.authUser?.role === "staff";
+      if (!row.is_published && !isStaffAdmin) {
+        res.status(404).json({ error: "Page not found" });
+        return;
+      }
+      res.json({
+        page: {
+          ...row,
+          blocks: parseJsonSafe(row.blocks_json, [])
+        }
+      });
+    } catch (error) {
+      console.error("Get page failed:", error);
+      res.status(500).json({ error: "Failed to load page" });
+    }
+  });
+  router.get("/admin/pages", requirePermission("manage_settings"), async (_req, res) => {
+    try {
+      const pool = getPool();
+      const result = await pool.query("SELECT * FROM pages ORDER BY sort_order ASC, id ASC");
+      res.json({
+        pages: result.rows.map((r) => ({
+          ...r,
+          blocks: parseJsonSafe(r.blocks_json, [])
+        }))
+      });
+    } catch (error) {
+      console.error("Admin pages failed:", error);
+      res.status(500).json({ error: "Failed to load admin pages" });
+    }
+  });
+  router.post("/admin/pages", requirePermission("manage_settings"), async (req, res) => {
+    try {
+      const title_ar = sanitizeText(req.body?.title_ar, 160);
+      const title_en = sanitizeText(req.body?.title_en, 160) || title_ar;
+      const slug = normalizePageSlug(req.body?.slug || title_en || title_ar);
+      const blocks = sanitizePageBlocks(req.body?.blocks);
+      const is_published = req.body?.is_published !== false;
+      const show_in_footer = req.body?.show_in_footer !== false;
+      const sort_order = Math.max(0, Math.round(Number(req.body?.sort_order ?? 10) || 10));
+      if (!title_ar) {
+        res.status(400).json({ error: "Page Arabic title is required." });
+        return;
+      }
+      const pool = getPool();
+      const dup = await pool.query("SELECT id FROM pages WHERE slug = $1", [slug]);
+      if (dup.rows.length > 0) {
+        res.status(409).json({ error: "A page with this slug already exists." });
+        return;
+      }
+      const inserted = await pool.query(
+        `INSERT INTO pages (slug, title_ar, title_en, blocks_json, is_published, show_in_footer, sort_order)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING *`,
+        [slug, title_ar, title_en, JSON.stringify(blocks), is_published, show_in_footer, sort_order]
+      );
+      const row = inserted.rows[0];
+      res.status(201).json({ page: { ...row, blocks } });
+    } catch (error) {
+      console.error("Create page failed:", error);
+      res.status(500).json({ error: "Failed to create page" });
+    }
+  });
+  const updatePageHandler = async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ error: "Invalid page ID" });
+        return;
+      }
+      const pool = getPool();
+      const existing = await pool.query("SELECT * FROM pages WHERE id = $1", [id]);
+      if (existing.rows.length === 0) {
+        res.status(404).json({ error: "Page not found" });
+        return;
+      }
+      const cur = existing.rows[0];
+      const title_ar = req.body?.title_ar !== void 0 ? sanitizeText(req.body.title_ar, 160) || cur.title_ar : cur.title_ar;
+      const title_en = req.body?.title_en !== void 0 ? sanitizeText(req.body.title_en, 160) || title_ar : cur.title_en;
+      const slug = req.body?.slug !== void 0 ? normalizePageSlug(req.body.slug) : cur.slug;
+      const blocks = req.body?.blocks !== void 0 ? sanitizePageBlocks(req.body.blocks) : parseJsonSafe(cur.blocks_json, []);
+      const is_published = typeof req.body?.is_published === "boolean" ? req.body.is_published : cur.is_published;
+      const show_in_footer = typeof req.body?.show_in_footer === "boolean" ? req.body.show_in_footer : cur.show_in_footer;
+      const sort_order = req.body?.sort_order !== void 0 ? Math.max(0, Math.round(Number(req.body.sort_order) || 0)) : cur.sort_order;
+      const updated = await pool.query(
+        `UPDATE pages
+         SET slug = $1, title_ar = $2, title_en = $3, blocks_json = $4,
+             is_published = $5, show_in_footer = $6, sort_order = $7, updated_at = CURRENT_TIMESTAMP
+         WHERE id = $8
+         RETURNING *`,
+        [slug, title_ar, title_en, JSON.stringify(blocks), is_published, show_in_footer, sort_order, id]
+      );
+      const row = updated.rows[0];
+      res.json({ page: { ...row, blocks } });
+    } catch (error) {
+      console.error("Update page failed:", error);
+      res.status(500).json({ error: "Failed to update page" });
+    }
+  };
+  router.patch("/admin/pages/:id", requirePermission("manage_settings"), updatePageHandler);
+  router.put("/admin/pages/:id", requirePermission("manage_settings"), updatePageHandler);
+  router.delete("/admin/pages/:id", requirePermission("manage_settings"), async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ error: "Invalid page ID" });
+        return;
+      }
+      const pool = getPool();
+      const deleted = await pool.query("DELETE FROM pages WHERE id = $1 RETURNING id", [id]);
+      if (deleted.rows.length === 0) {
+        res.status(404).json({ error: "Page not found" });
+        return;
+      }
+      res.json({ ok: true, deletedId: id });
+    } catch (error) {
+      console.error("Delete page failed:", error);
+      res.status(500).json({ error: "Failed to delete page" });
+    }
+  });
+  router.get("/push/vapid-public-key", async (_req, res) => {
+    try {
+      const { publicKey } = await getOrCreateVapidKeys();
+      res.json({ publicKey });
+    } catch (error) {
+      console.error("Failed to get VAPID public key:", error);
+      res.status(500).json({ error: "Failed to load Web Push key" });
+    }
+  });
+  router.post("/push/subscribe", async (req, res) => {
+    try {
+      const endpoint = sanitizeText(req.body?.endpoint, 1e3);
+      const p256dh = sanitizeText(req.body?.keys?.p256dh || req.body?.p256dh, 300);
+      const auth = sanitizeText(req.body?.keys?.auth || req.body?.auth, 300);
+      const chatRoomCode = sanitizeText(req.body?.chatRoomCode, 64);
+      if (!endpoint || !p256dh || !auth) {
+        res.status(400).json({ error: "Valid push subscription payload is required." });
+        return;
+      }
+      const pool = getPool();
+      let resolvedRole = "customer";
+      let userId = req.authUser?.userId ?? null;
+      if (userId) {
+        const uRes = await pool.query(
+          "SELECT role, is_active FROM users WHERE id = $1",
+          [userId]
+        );
+        const u = uRes.rows[0];
+        if (u && u.is_active !== false) {
+          resolvedRole = u.role;
+        } else {
+          userId = null;
+        }
+      }
+      await pool.query(
+        `INSERT INTO push_subscriptions (user_id, role, chat_room_code, endpoint, p256dh, auth)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (endpoint) DO UPDATE
+         SET user_id = EXCLUDED.user_id,
+             role = EXCLUDED.role,
+             chat_room_code = COALESCE(NULLIF(EXCLUDED.chat_room_code, ''), push_subscriptions.chat_room_code),
+             p256dh = EXCLUDED.p256dh,
+             auth = EXCLUDED.auth`,
+        [userId, resolvedRole, chatRoomCode, endpoint, p256dh, auth]
+      );
+      res.status(201).json({ ok: true, role: resolvedRole });
+    } catch (error) {
+      console.error("Push subscribe failed:", error);
+      res.status(500).json({ error: "Failed to save push subscription" });
+    }
+  });
+  router.post("/push/unsubscribe", async (req, res) => {
+    try {
+      const endpoint = sanitizeText(req.body?.endpoint, 1e3);
+      if (!endpoint) {
+        res.status(400).json({ error: "Subscription endpoint required." });
+        return;
+      }
+      const pool = getPool();
+      await pool.query("DELETE FROM push_subscriptions WHERE endpoint = $1", [endpoint]);
+      res.json({ ok: true });
+    } catch (error) {
+      console.error("Push unsubscribe failed:", error);
+      res.status(500).json({ error: "Failed to unsubscribe" });
+    }
+  });
+  router.get("/notifications/poll", async (req, res) => {
+    try {
+      const pool = getPool();
+      const roomCode = sanitizeText(req.query.roomCode, 64);
+      let isAdminOrStaff = false;
+      if (req.authUser?.userId) {
+        const uRes = await pool.query(
+          "SELECT role, is_active FROM users WHERE id = $1",
+          [req.authUser.userId]
+        );
+        const u = uRes.rows[0];
+        if (u && u.is_active !== false && (u.role === "admin" || u.role === "staff")) {
+          isAdminOrStaff = true;
+        }
+      }
+      if (isAdminOrStaff) {
+        const notifsRes = await pool.query(
+          `SELECT * FROM notifications
+           WHERE target_role = 'admin_staff'
+           ORDER BY id DESC
+           LIMIT 30`
+        );
+        const unreadCount = notifsRes.rows.filter((n) => !n.is_read).length;
+        res.json({ notifications: notifsRes.rows, unreadCount });
+        return;
+      }
+      if (req.authUser?.userId || roomCode) {
+        const notifsRes = await pool.query(
+          `SELECT * FROM notifications
+           WHERE target_role = 'customer'
+             AND (($1::integer IS NOT NULL AND target_user_id = $1) OR ($2 <> '' AND target_room_code = $2))
+           ORDER BY id DESC
+           LIMIT 25`,
+          [req.authUser?.userId ?? null, roomCode]
+        );
+        const unreadCount = notifsRes.rows.filter((n) => !n.is_read).length;
+        res.json({ notifications: notifsRes.rows, unreadCount });
+        return;
+      }
+      res.json({ notifications: [], unreadCount: 0 });
+    } catch (error) {
+      console.error("Notification poll failed:", error);
+      res.status(500).json({ error: "Failed to poll notifications" });
+    }
+  });
+  router.post("/notifications/read", async (req, res) => {
+    try {
+      const pool = getPool();
+      const roomCode = sanitizeText(req.body?.roomCode, 64);
+      const ids = Array.isArray(req.body?.ids) ? req.body.ids.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0) : [];
+      let isAdminOrStaff = false;
+      if (req.authUser?.userId) {
+        const uRes = await pool.query(
+          "SELECT role, is_active FROM users WHERE id = $1",
+          [req.authUser.userId]
+        );
+        const u = uRes.rows[0];
+        if (u && u.is_active !== false && (u.role === "admin" || u.role === "staff")) {
+          isAdminOrStaff = true;
+        }
+      }
+      if (isAdminOrStaff) {
+        if (ids.length > 0) {
+          await pool.query(
+            `UPDATE notifications SET is_read = true WHERE target_role = 'admin_staff' AND id = ANY($1::int[])`,
+            [ids]
+          );
+        } else {
+          await pool.query(`UPDATE notifications SET is_read = true WHERE target_role = 'admin_staff'`);
+        }
+        res.json({ ok: true });
+        return;
+      }
+      if (req.authUser?.userId || roomCode) {
+        if (ids.length > 0) {
+          await pool.query(
+            `UPDATE notifications SET is_read = true
+             WHERE target_role = 'customer' AND id = ANY($1::int[])
+               AND (($2::integer IS NOT NULL AND target_user_id = $2) OR ($3 <> '' AND target_room_code = $3))`,
+            [ids, req.authUser?.userId ?? null, roomCode]
+          );
+        } else {
+          await pool.query(
+            `UPDATE notifications SET is_read = true
+             WHERE target_role = 'customer'
+               AND (($1::integer IS NOT NULL AND target_user_id = $1) OR ($2 <> '' AND target_room_code = $2))`,
+            [req.authUser?.userId ?? null, roomCode]
+          );
+        }
+      }
+      res.json({ ok: true });
+    } catch (error) {
+      console.error("Mark notifications read failed:", error);
+      res.status(500).json({ error: "Failed to update notifications" });
+    }
+  });
+  router.post("/admin/push/test", requireStaffOrAdmin, async (req, res) => {
+    try {
+      const titleAr = sanitizeText(req.body?.titleAr, 120) || "\u062A\u0646\u0628\u064A\u0647 \u062A\u062C\u0631\u064A\u0628\u064A \u0645\u0646 PC Zone Store";
+      const bodyAr = sanitizeText(req.body?.bodyAr, 240) || "\u062A\u0645 \u062A\u0641\u0639\u064A\u0644 \u0625\u0634\u0639\u0627\u0631\u0627\u062A \u0627\u0644\u0648\u064A\u0628 \u0627\u0644\u0641\u0648\u0631\u064A\u0629 \u0628\u0646\u062C\u0627\u062D \u0641\u064A \u0627\u0644\u0645\u062A\u062C\u0631 \u0648\u0644\u0648\u062D\u0629 \u0627\u0644\u0625\u062F\u0627\u0631\u0629.";
+      const id = await createAndDispatchNotification({
+        targetRole: "admin_staff",
+        eventType: "test",
+        titleAr,
+        titleEn: "Test Web Push Notification",
+        bodyAr,
+        bodyEn: "Web Push notifications are active and connected.",
+        linkUrl: "/admin"
+      });
+      res.status(201).json({ ok: true, notificationId: id });
+    } catch (error) {
+      console.error("Test push failed:", error);
+      res.status(500).json({ error: "Failed to send test notification" });
     }
   });
   const paymentsUploadDir = path2.resolve(process.cwd(), "public/uploads/payments");
@@ -3053,7 +4939,7 @@ function createApiRouter() {
     },
     filename: (_req, file, cb) => {
       const ext = path2.extname(file.originalname) || ".jpg";
-      const uniqueName = `pay-${Date.now()}-${crypto2.randomBytes(4).toString("hex")}${ext}`;
+      const uniqueName = `pay-${Date.now()}-${crypto3.randomBytes(4).toString("hex")}${ext}`;
       cb(null, uniqueName);
     }
   });
@@ -3166,7 +5052,7 @@ async function startServer() {
         express2.static(staticDir, {
           setHeaders: (res, filePath) => {
             const base = path3.basename(filePath);
-            if (base === "index.html" || base === "sw.js" || base === "registerSW.js" || base === "manifest.webmanifest" || base === "manifest.json") {
+            if (base === "index.html" || base === "sw.js" || base === "push-sw.js" || base === "registerSW.js" || base === "manifest.webmanifest" || base === "manifest.json") {
               res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
             }
           }

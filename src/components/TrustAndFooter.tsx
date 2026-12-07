@@ -12,8 +12,15 @@ import {
   Wrench,
 } from 'lucide-react';
 import { CATEGORIES, TEXT, type Lang } from '../i18n/translations.ts';
-import { apiFetch } from '../lib/api.ts';
+import {
+  apiFetch,
+  type BrandRecord,
+  type CategoryRecord,
+  type SiteSettings,
+  type StorePageRecord,
+} from '../lib/api.ts';
 import type { ProductCategory } from '../shared/catalogLogic.ts';
+import { DEFAULT_SITE_SETTINGS } from '../shared/siteConfig.ts';
 
 interface TrustAndFooterProps {
   lang: Lang;
@@ -22,23 +29,30 @@ interface TrustAndFooterProps {
   onOpenCart: () => void;
   onOpenWishlist: () => void;
   onOpenPCBuilder?: () => void;
+  siteSettings?: SiteSettings;
+  dynamicCategories?: CategoryRecord[];
+  dynamicBrands?: BrandRecord[];
+  dynamicPages?: Array<Pick<StorePageRecord, 'id' | 'slug' | 'title_ar' | 'title_en' | 'show_in_footer'>>;
+  onSelectBrandSlug?: (slug: string) => void;
+  onNavigatePage?: (slug: string) => void;
 }
 
 interface BrandItem {
+  slug: string;
   name: string;
   category: ProductCategory;
   logoSrc: string;
 }
 
 const BRANDS: BrandItem[] = [
-  { name: 'Lenovo', category: 'laptops', logoSrc: '/brands/lenovo.png' },
-  { name: 'Dell', category: 'desktops', logoSrc: '/brands/dell.png' },
-  { name: 'HP', category: 'workstations', logoSrc: '/brands/hp.png' },
-  { name: 'ASUS', category: 'laptops', logoSrc: '/brands/asus.png' },
-  { name: 'MSI', category: 'hardware', logoSrc: '/brands/msi.png' },
-  { name: 'Western Digital', category: 'hardware', logoSrc: '/brands/wd.png' },
-  { name: 'Lexar', category: 'hardware', logoSrc: '/brands/lexar.png' },
-  { name: 'Logitech', category: 'accessories', logoSrc: '/brands/logitech.jpeg' },
+  { slug: 'lenovo', name: 'Lenovo', category: 'laptops', logoSrc: '/brands/lenovo.png' },
+  { slug: 'dell', name: 'Dell', category: 'desktops', logoSrc: '/brands/dell.png' },
+  { slug: 'hp', name: 'HP', category: 'workstations', logoSrc: '/brands/hp.png' },
+  { slug: 'asus', name: 'ASUS', category: 'laptops', logoSrc: '/brands/asus.png' },
+  { slug: 'msi', name: 'MSI', category: 'hardware', logoSrc: '/brands/msi.png' },
+  { slug: 'wd', name: 'Western Digital', category: 'hardware', logoSrc: '/brands/wd.png' },
+  { slug: 'lexar', name: 'Lexar', category: 'hardware', logoSrc: '/brands/lexar.png' },
+  { slug: 'logitech', name: 'Logitech', category: 'accessories', logoSrc: '/brands/logitech.jpeg' },
 ];
 
 export const TrustAndFooter: React.FC<TrustAndFooterProps> = ({
@@ -48,12 +62,54 @@ export const TrustAndFooter: React.FC<TrustAndFooterProps> = ({
   onOpenCart,
   onOpenWishlist,
   onOpenPCBuilder,
+  siteSettings = DEFAULT_SITE_SETTINGS,
+  dynamicCategories = [],
+  dynamicBrands = [],
+  dynamicPages = [],
+  onSelectBrandSlug,
+  onNavigatePage,
 }) => {
   const t = TEXT[lang];
   const [whatsapp, setWhatsapp] = useState('');
   const [email, setEmail] = useState('');
   const [subNotice, setSubNotice] = useState('');
   const [subError, setSubError] = useState('');
+
+  const pcBuilderEnabled = siteSettings.pc_builder_enabled !== false;
+  const isSectionVisible = (kind: string) => {
+    const found = (siteSettings.home_sections || []).find((s) => s.kind === kind);
+    return found ? found.visible !== false : true;
+  };
+  const brandItems =
+    dynamicBrands.length > 0
+      ? dynamicBrands
+          .filter((b) => b.is_active !== false)
+          .map((b) => ({
+            slug: b.slug,
+            name: lang === 'ar' ? b.name_ar : b.name_en,
+            category: b.featured_category || 'all',
+            logoSrc: b.logo_url || '/brands/msi.png',
+          }))
+      : BRANDS;
+
+  const footerCategories =
+    dynamicCategories.length > 0
+      ? dynamicCategories.filter((c) => c.is_active !== false).slice(0, 5)
+      : CATEGORIES.slice(0, 4).map((c, idx) => ({
+          id: idx + 1,
+          slug: c.id,
+          route_path: `/category/${c.id}`,
+          name_ar: c.labelAr,
+          name_en: c.labelEn,
+          image_url: c.image,
+          filter_category: c.id,
+          filter_keywords: '',
+          show_in_nav: true,
+          is_active: true,
+          sort_order: idx + 1,
+        }));
+
+  const footerPages = dynamicPages.filter((p) => p.show_in_footer !== false);
 
   const handleSubscribe = async (contactType: 'whatsapp' | 'email', contactValue: string) => {
     setSubNotice('');
@@ -73,7 +129,8 @@ export const TrustAndFooter: React.FC<TrustAndFooterProps> = ({
 
   return (
     <div className="mt-16 space-y-16">
-      {/* Why Choose PC Zone Store */}
+      {/* Why Choose Store */}
+      {isSectionVisible('why_choose') && (
       <section className="max-w-7xl mx-auto px-3 sm:px-6">
         <div className="text-center max-w-2xl mx-auto mb-8 space-y-2">
           <h2 className="text-2xl sm:text-3xl font-extrabold text-[#162A45] dark:text-white">
@@ -134,19 +191,25 @@ export const TrustAndFooter: React.FC<TrustAndFooterProps> = ({
           ))}
         </div>
       </section>
+      )}
 
       {/* Official Shop by Brand Strip */}
+      {isSectionVisible('brands_strip') && (
       <section className="max-w-7xl mx-auto px-3 sm:px-6">
         <h2 className="text-xl sm:text-2xl font-extrabold text-[#162A45] dark:text-white text-center mb-5">
           {t.shopByBrand}
         </h2>
         <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
-          {BRANDS.map((item) => (
+          {brandItems.map((item) => (
             <button
-              key={item.name}
+              key={item.slug}
               type="button"
               onClick={() => {
-                onSelectCategory(item.category);
+                if (onSelectBrandSlug) {
+                  onSelectBrandSlug(item.slug);
+                } else {
+                  onSelectCategory(item.category);
+                }
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
               className="rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-[#1CA3EC] p-3 text-center flex flex-col items-center justify-between gap-2 group transition-all duration-200 cursor-pointer shadow-xs hover:shadow-md h-24"
@@ -166,8 +229,10 @@ export const TrustAndFooter: React.FC<TrustAndFooterProps> = ({
           ))}
         </div>
       </section>
+      )}
 
       {/* Newsletter Box */}
+      {isSectionVisible('newsletter') && (
       <section className="max-w-3xl mx-auto px-3 sm:px-6">
         <div className="rounded-3xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 sm:p-8 text-center space-y-4 shadow-xs">
           <h3 className="text-base sm:text-lg font-extrabold text-[#162A45] dark:text-white">
@@ -231,24 +296,23 @@ export const TrustAndFooter: React.FC<TrustAndFooterProps> = ({
           </div>
         </div>
       </section>
+      )}
 
-      {/* Separated Dark Slate/Navy Footer Container (Exact Sigma Screenshot 4 Structure) */}
+      {/* Separated Dark Slate/Navy Footer Container */}
       <footer id="store-footer" className="mt-16 max-w-7xl mx-auto px-3 sm:px-6 pb-8">
         <div className="rounded-3xl bg-[#2C3545] dark:bg-[#111A2B] text-white overflow-hidden shadow-xl">
-          {/* Top Subtle Arched Header Band with Centered White PC Zone Store Logo */}
+          {/* Top Subtle Arched Header Band with Centered Store Name */}
           <div className="bg-[#343F52] dark:bg-[#162338] px-6 pt-9 pb-7 flex flex-col items-center text-center rounded-b-[45%] border-b border-white/10">
             <div className="inline-flex items-center gap-3">
               <span className="w-11 h-11 rounded-full bg-gradient-to-br from-[#1CA3EC] to-[#162A45] flex items-center justify-center shadow-md ring-2 ring-white/20">
                 <Cpu className="w-6 h-6 text-white" />
               </span>
               <span className="text-2xl sm:text-4xl font-extrabold tracking-tight text-white">
-                PC <span className="text-[#1CA3EC]">Zone</span> Store
+                {lang === 'ar' ? siteSettings.store_name_ar : siteSettings.store_name_en}
               </span>
             </div>
             <p className="text-xs sm:text-sm text-slate-300 mt-2 max-w-md">
-              {lang === 'ar'
-                ? 'متخصصون في أجهزة الكمبيوتر واللابتوب والتجميعات الاحترافية في مصر'
-                : 'Your Trusted Destination for Custom PCs, Laptops & Pro Hardware in Egypt'}
+              {lang === 'ar' ? siteSettings.tagline_ar : siteSettings.tagline_en}
             </p>
           </div>
 
@@ -262,22 +326,24 @@ export const TrustAndFooter: React.FC<TrustAndFooterProps> = ({
                 <ul className="space-y-2.5 text-slate-200 text-xs sm:text-sm">
                   <li className="flex items-center justify-center sm:justify-start gap-2">
                     <MapPin className="w-4 h-4 text-[#1CA3EC] shrink-0" />
-                    <span>{lang === 'ar' ? 'القاهرة — جمهورية مصر العربية' : 'Cairo, Egypt — Nationwide Delivery'}</span>
+                    <span>
+                      {lang === 'ar' ? siteSettings.contact_address_ar : siteSettings.contact_address_en}
+                    </span>
                   </li>
                   <li className="flex items-center justify-center sm:justify-start gap-2">
                     <Phone className="w-4 h-4 text-[#1CA3EC] shrink-0" />
-                    <span dir="ltr">+20 100 000 0000</span>
+                    <span dir="ltr">{siteSettings.contact_phone}</span>
                   </li>
                   <li className="flex items-center justify-center sm:justify-start gap-2">
                     <Mail className="w-4 h-4 text-[#1CA3EC] shrink-0" />
-                    <span>support@pczonestore.com</span>
+                    <span>{siteSettings.contact_email}</span>
                   </li>
                 </ul>
               </div>
 
               <div className="space-y-3 text-center sm:text-start">
                 <h4 className="font-extrabold text-white text-base">
-                  {lang === 'ar' ? 'المساعدة والدعم' : 'Help & Support'}
+                  {lang === 'ar' ? 'الصفحات والسياسات' : 'Pages & Support'}
                 </h4>
                 <ul className="space-y-2 text-slate-200 text-xs sm:text-sm">
                   <li>
@@ -293,7 +359,7 @@ export const TrustAndFooter: React.FC<TrustAndFooterProps> = ({
                       {lang === 'ar' ? 'جميع المنتجات' : 'Store Catalog'}
                     </button>
                   </li>
-                  {onOpenPCBuilder && (
+                  {onOpenPCBuilder && pcBuilderEnabled && (
                     <li>
                       <button
                         type="button"
@@ -305,18 +371,21 @@ export const TrustAndFooter: React.FC<TrustAndFooterProps> = ({
                       </button>
                     </li>
                   )}
-                  <li>
-                    <span>
-                      <span className="text-[#1CA3EC] me-1">›</span>
-                      {lang === 'ar' ? 'سياسة الضمان والاستبدال' : 'Warranty & Return Policy'}
-                    </span>
-                  </li>
-                  <li>
-                    <span>
-                      <span className="text-[#1CA3EC] me-1">›</span>
-                      {lang === 'ar' ? 'سياسة الشحن السريع' : 'Egypt Shipping Policy'}
-                    </span>
-                  </li>
+                  {footerPages.map((pg) => (
+                    <li key={pg.slug}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onNavigatePage?.(pg.slug);
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        className="hover:text-[#1CA3EC] transition-colors cursor-pointer"
+                      >
+                        <span className="text-[#1CA3EC] me-1">›</span>
+                        {lang === 'ar' ? pg.title_ar : pg.title_en}
+                      </button>
+                    </li>
+                  ))}
                 </ul>
               </div>
 
@@ -363,18 +432,18 @@ export const TrustAndFooter: React.FC<TrustAndFooterProps> = ({
                   {lang === 'ar' ? 'الأقسام الرئيسية' : 'Top Categories'}
                 </h4>
                 <ul className="space-y-2 text-slate-200 text-xs sm:text-sm">
-                  {CATEGORIES.slice(0, 4).map((cat) => (
-                    <li key={cat.id}>
+                  {footerCategories.map((cat) => (
+                    <li key={cat.slug}>
                       <button
                         type="button"
                         onClick={() => {
-                          onSelectCategory(cat.id);
+                          onSelectCategory(cat.slug);
                           window.scrollTo({ top: 0, behavior: 'smooth' });
                         }}
                         className="hover:text-[#1CA3EC] transition-colors cursor-pointer"
                       >
                         <span className="text-[#1CA3EC] me-1">›</span>
-                        {lang === 'ar' ? cat.labelAr : cat.labelEn}
+                        {lang === 'ar' ? cat.name_ar : cat.name_en}
                       </button>
                     </li>
                   ))}
@@ -414,7 +483,7 @@ export const TrustAndFooter: React.FC<TrustAndFooterProps> = ({
           </div>
 
           <div className="font-semibold text-center text-slate-700 dark:text-slate-300">
-            © {new Date().getFullYear()} PC Zone Store. All rights reserved.
+            © {new Date().getFullYear()} {lang === 'ar' ? siteSettings.store_name_ar : siteSettings.store_name_en}. All rights reserved.
           </div>
         </div>
       </footer>

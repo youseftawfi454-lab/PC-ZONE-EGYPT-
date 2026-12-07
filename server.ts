@@ -102,6 +102,7 @@ async function startServer() {
             if (
               base === 'index.html' ||
               base === 'sw.js' ||
+              base === 'push-sw.js' ||
               base === 'registerSW.js' ||
               base === 'manifest.webmanifest' ||
               base === 'manifest.json'

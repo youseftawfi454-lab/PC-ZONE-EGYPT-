@@ -5,7 +5,8 @@ export type ProductCategory =
   | 'all_in_one'
   | 'monitors'
   | 'hardware'
-  | 'accessories';
+  | 'accessories'
+  | (string & {});
 
 export type PaymentMethod = 'instapay' | 'visa_mastercard' | 'cod' | (string & {});
 export type WalletProvider = string;
@@ -657,8 +658,78 @@ export function filterAndSortProducts(
 }
 
 export interface AppRoute {
-  view: 'store' | 'product' | 'admin' | 'account';
+  view: 'store' | 'product' | 'admin' | 'account' | 'page';
   productId: number | null;
+  categorySlug?: string | null;
+  brandSlug?: string | null;
+  pageSlug?: string | null;
+}
+
+export type AdminSectionKey =
+  | 'overview'
+  | 'store'
+  | 'products'
+  | 'categories'
+  | 'brands'
+  | 'orders'
+  | 'customers'
+  | 'staff'
+  | 'payments'
+  | 'messages'
+  | 'pages'
+  | 'navigation'
+  | 'site_settings';
+
+const ADMIN_SECTION_MAP: Record<string, AdminSectionKey> = {
+  overview: 'overview',
+  store: 'store',
+  inventory: 'store',
+  products: 'products',
+  categories: 'categories',
+  category: 'categories',
+  brands: 'brands',
+  mark: 'brands',
+  orders: 'orders',
+  customers: 'customers',
+  crm: 'customers',
+  staff: 'staff',
+  payments: 'payments',
+  payment: 'payments',
+  messages: 'messages',
+  inbox: 'messages',
+  chat: 'messages',
+  pages: 'pages',
+  navigation: 'navigation',
+  site_settings: 'site_settings',
+  'site-settings': 'site_settings',
+  settings: 'site_settings',
+};
+
+export function parseAdminSection(pathname: string, search = ''): AdminSectionKey | null {
+  const rawPath = (pathname || '/').split('?')[0].split('#')[0];
+  const normalized = rawPath.replace(/\/{2,}/g, '/').replace(/\/+$/, '') || '/';
+  const lower = normalized.toLowerCase();
+
+  if (lower.startsWith('/admin/')) {
+    const sub = lower.slice('/admin/'.length).split('/')[0];
+    if (sub && ADMIN_SECTION_MAP[sub]) {
+      return ADMIN_SECTION_MAP[sub];
+    }
+  }
+
+  if (search) {
+    try {
+      const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+      const qTab = (params.get('tab') || '').trim().toLowerCase();
+      if (qTab && ADMIN_SECTION_MAP[qTab]) {
+        return ADMIN_SECTION_MAP[qTab];
+      }
+    } catch {
+      // ignore invalid search string
+    }
+  }
+
+  return null;
 }
 
 export function parseRoute(pathname: string): AppRoute {
@@ -679,6 +750,20 @@ export function parseRoute(pathname: string): AppRoute {
     return { view: 'product', productId: Number(prodMatch[1]) };
   }
 
+  const pageMatch = normalized.match(/^\/page\/([^/]+)$/i);
+  if (pageMatch) {
+    return { view: 'page', productId: null, pageSlug: decodeURIComponent(pageMatch[1]).toLowerCase() };
+  }
+
+  const catMatch = normalized.match(/^\/category\/([^/]+)$/i);
+  if (catMatch) {
+    return { view: 'store', productId: null, categorySlug: decodeURIComponent(catMatch[1]).toLowerCase() };
+  }
+
+  const markMatch = normalized.match(/^\/(?:mark|brand)\/([^/]+)$/i);
+  if (markMatch) {
+    return { view: 'store', productId: null, brandSlug: decodeURIComponent(markMatch[1]).toLowerCase() };
+  }
+
   return { view: 'store', productId: null };
 }
-

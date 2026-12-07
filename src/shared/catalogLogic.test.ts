@@ -6,6 +6,7 @@ import {
   filterAndSortProducts,
   formatEgpPrice,
   isValidEgyptianPhone,
+  parseAdminSection,
   parseRoute,
   sanitizeText,
   validateCheckoutInput,
@@ -245,5 +246,17 @@ test('parseRoute resolves /admin, /account, /product/:id, and storefront routes 
   assert.deepEqual(parseRoute('/products/108/'), { view: 'product', productId: 108 });
   assert.deepEqual(parseRoute('/'), { view: 'store', productId: null });
   assert.deepEqual(parseRoute('/unknown-page'), { view: 'store', productId: null });
+});
+
+test('parseAdminSection resolves separated admin sub-routes cleanly', () => {
+  assert.equal(parseAdminSection('/admin'), null);
+  assert.equal(parseAdminSection('/admin/payments'), 'payments');
+  assert.equal(parseAdminSection('/admin/messages'), 'messages');
+  assert.equal(parseAdminSection('/admin/chat'), 'messages');
+  assert.equal(parseAdminSection('/admin/categories'), 'categories');
+  assert.equal(parseAdminSection('/admin/products'), 'products');
+  assert.equal(parseAdminSection('/admin/site-settings'), 'site_settings');
+  assert.equal(parseAdminSection('/admin', '?tab=payments'), 'payments');
+  assert.equal(parseAdminSection('/admin', '?tab=messages'), 'messages');
 });
 

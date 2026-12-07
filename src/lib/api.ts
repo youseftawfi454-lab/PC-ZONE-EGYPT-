@@ -1,7 +1,46 @@
 import type { PaymentMethodRecord } from '../shared/catalogLogic';
 import type { CrmCustomerRecord, StaffPermissions } from '../shared/permissions';
+import type {
+  BrandRecord,
+  CategoryRecord,
+  HomeSectionConfig,
+  NavMenuItem,
+  PageBlock,
+  PricingCardItem,
+  SiteSettings,
+  StoreActivityPreset,
+  StorePageRecord,
+} from '../shared/siteConfig';
 
-export type { CrmCustomerRecord, PaymentMethodRecord, StaffPermissions };
+export type {
+  BrandRecord,
+  CategoryRecord,
+  CrmCustomerRecord,
+  HomeSectionConfig,
+  NavMenuItem,
+  PageBlock,
+  PaymentMethodRecord,
+  PricingCardItem,
+  SiteSettings,
+  StaffPermissions,
+  StoreActivityPreset,
+  StorePageRecord,
+};
+
+export interface WebNotificationRecord {
+  id: number;
+  target_role: 'admin_staff' | 'customer';
+  target_user_id: number | null;
+  target_room_code: string;
+  event_type: string;
+  title_ar: string;
+  title_en: string;
+  body_ar: string;
+  body_en: string;
+  link_url: string;
+  is_read: boolean;
+  created_at: string;
+}
 
 const AUTH_STORAGE_KEY = 'pczone_auth_token';
 
@@ -69,8 +108,37 @@ export interface AdminAlertItem {
   titleEn: string;
   subtitleAr: string;
   subtitleEn: string;
-  targetTab: 'overview' | 'store' | 'products' | 'orders' | 'customers' | 'staff' | 'payments' | 'chat';
+  targetTab:
+    | 'overview'
+    | 'store'
+    | 'products'
+    | 'categories'
+    | 'brands'
+    | 'orders'
+    | 'customers'
+    | 'staff'
+    | 'payments'
+    | 'messages'
+    | 'chat'
+    | 'pages'
+    | 'navigation'
+    | 'site_settings';
   createdAt: string;
+}
+
+export interface AdminPaymentsSummary {
+  totalOrdersCount: number;
+  prepaidCount: number;
+  codCount: number;
+  pendingReviewCount: number;
+  completedAmountEgp: number;
+}
+
+export interface AdminPaymentsResponse {
+  ok: boolean;
+  payments: OrderRecord[];
+  paymentMethods: PaymentMethodRecord[];
+  summary: AdminPaymentsSummary;
 }
 
 export interface PaymentConfig {
@@ -211,6 +279,10 @@ export async function apiFetch<T = any>(
     throw err;
   }
 
+  if (response.status === 204) {
+    return {} as T;
+  }
+
   if (trimmed && !contentType.includes('application/json') && !contentType.includes('+json') && trimmed.startsWith('<')) {
     const err = new Error('Server returned HTML instead of JSON. Please verify backend API routing.') as Error & {
       status?: number;
@@ -219,5 +291,5 @@ export async function apiFetch<T = any>(
     throw err;
   }
 
-  return data as T;
+  return (data && typeof data === 'object' ? data : {}) as T;
 }

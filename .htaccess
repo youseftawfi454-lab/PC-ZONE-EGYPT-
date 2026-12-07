@@ -8,6 +8,9 @@
   RewriteRule ^uploads/ - [L]
   RewriteRule ^brands/ - [L]
   RewriteRule ^sw\.js$ - [L]
+  RewriteRule ^push-sw\.js$ - [L]
+  RewriteRule ^registerSW\.js$ - [L]
+  RewriteRule ^workbox-.*\.js$ - [L]
   RewriteRule ^manifest\.(json|webmanifest)$ - [L]
 
   # Serve existing physical files or directories directly
@@ -15,16 +18,16 @@
   RewriteCond %{REQUEST_FILENAME} -d
   RewriteRule ^ - [L]
 
-  # All other requests route to Node.js application (Passenger) or SPA index.html
+  # Fallback all SPA routes (/admin, /admin/payments, /product/:id, etc.) to index.html
   RewriteRule ^ index.html [L]
 </IfModule>
 
 <IfModule mod_headers.c>
   # Prevent caching for SPA index.html, PWA Service Workers, and Manifests
-  <FilesMatch "^(index\.html|sw\.js|registerSW\.js|manifest\.webmanifest|manifest\.json)$">
+  <FilesMatch "^(index\.html|sw\.js|push-sw\.js|registerSW\.js|manifest\.webmanifest|manifest\.json)$">
     Header set Cache-Control "no-cache, no-store, must-revalidate"
   </FilesMatch>
-  # Enable CORS and security headers for static uploads
+  # Enable CORS for uploaded/static media assets
   <FilesMatch "\.(jpg|jpeg|png|webp|gif|svg)$">
     Header set Access-Control-Allow-Origin "*"
   </FilesMatch>

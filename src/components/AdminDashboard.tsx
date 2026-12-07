@@ -2,26 +2,31 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Bell,
+  BellRing,
   Boxes,
   CheckCircle2,
   CreditCard,
+  FileText,
+  FolderTree,
   Gauge,
   KeyRound,
   LayoutDashboard,
+  LayoutList,
   LogOut,
   Mail,
   Menu,
   MessageSquare,
   Monitor,
   Package,
+  Palette,
   Pencil,
   Phone,
   Plus,
   RefreshCw,
   Search,
-  Send,
   ShieldCheck,
   ShoppingBag,
+  Tag,
   Trash2,
   Truck,
   UserCheck,
@@ -30,17 +35,16 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { useWebNotifications } from '../hooks/useWebNotifications.ts';
 import { CATEGORIES, type Lang } from '../i18n/translations.ts';
 import {
   apiFetch,
   setAuthToken,
   type AdminAlertItem,
   type ApiUser,
-  type ChatMessage,
-  type ChatRoom,
+  type CategoryRecord,
   type CrmCustomerRecord,
   type OrderRecord,
-  type PaymentMethodRecord,
   type StaffMember,
 } from '../lib/api.ts';
 import {
@@ -53,6 +57,8 @@ import {
   formatEgpPrice,
   getPrimaryProductImage,
   getProductImages,
+  parseAdminSection,
+  type AdminSectionKey,
   type Product,
   type ProductCategory,
 } from '../shared/catalogLogic.ts';
@@ -63,9 +69,16 @@ import {
   getOrderStatusMeta,
   hasPermission,
   normalizePermissions,
-  type StaffPermissionKey,
   type StaffPermissions,
 } from '../shared/permissions.ts';
+import { ErrorBoundary } from './ErrorBoundary.tsx';
+import { BrandsManager } from './admin/BrandsManager.tsx';
+import { CategoriesManager } from './admin/CategoriesManager.tsx';
+import { MessagesInbox } from './admin/MessagesInbox.tsx';
+import { NavigationSectionsManager } from './admin/NavigationSectionsManager.tsx';
+import { PaymentsManager } from './admin/PaymentsManager.tsx';
+import { SiteSettingsManager } from './admin/SiteSettingsManager.tsx';
+import { VisualPageBuilder } from './admin/VisualPageBuilder.tsx';
 
 interface AdminDashboardProps {
   lang: Lang;
@@ -73,25 +86,18 @@ interface AdminDashboardProps {
   products: Product[];
   onRefreshProducts: () => Promise<void>;
   onRefreshPaymentMethods?: () => Promise<void> | void;
+  onRefreshSiteConfig?: () => Promise<void> | void;
   onAuthSuccess: (user: ApiUser, token?: string) => void;
   onLogout?: () => Promise<void> | void;
   onBackToStore: () => void;
 }
-
-type AdminSection =
-  | 'overview'
-  | 'store'
-  | 'products'
-  | 'orders'
-  | 'customers'
-  | 'staff'
-  | 'payments_chat';
 
 interface AdminOverviewSummary {
   totalProducts: number;
   outOfStockCount: number;
   pendingOrdersCount: number;
   shippingOrdersCount: number;
+  pendingPaymentsCount?: number;
   openChatsCount: number;
   registeredCustomersCount: number;
 }
@@ -137,6 +143,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   products,
   onRefreshProducts,
   onRefreshPaymentMethods,
+  onRefreshSiteConfig,
   onAuthSuccess,
   onLogout,
   onBackToStore,
@@ -148,10 +155,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
 
-  const [tab, setTab] = useState<AdminSection>('overview');
-  const [paymentsChatSubTab, setPaymentsChatSubTab] = useState<'payments' | 'chat'>('payments');
+  const [tab, setTab] = useState<AdminSectionKey>(() => {
+    if (typeof window !== 'undefined') {
+      return parseAdminSection(window.location.pathname, window.location.search) || 'overview';
+    }
+    return 'overview';
+  });
+  const [initialMessageRoomCode, setInitialMessageRoomCode] = useState('');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [dynamicCats, setDynamicCats] = useState<CategoryRecord[]>([]);
 
   const [statusMessage, setStatusMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
@@ -162,6 +175,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     outOfStockCount: 0,
     pendingOrdersCount: 0,
     shippingOrdersCount: 0,
+    pendingPaymentsCount: 0,
     openChatsCount: 0,
     registeredCustomersCount: 0,
   });
@@ -237,36 +251,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [customerSearch, setCustomerSearch] = useState('');
   const [selectedCustomer, setSelectedCustomer] = useState<CrmCustomerRecord | null>(null);
 
-  // Chat Inbox State
-  const [rooms, setRooms] = useState<ChatRoom[]>([]);
-  const [selectedRoomCode, setSelectedRoomCode] = useState('');
-  const [roomMessages, setRoomMessages] = useState<ChatMessage[]>([]);
-  const [staffReply, setStaffReply] = useState('');
-  const [sendingReply, setSendingReply] = useState(false);
-
-  // Payment Methods Manager State
-  const [paymentMethods, setPaymentMethods] = useState<PaymentMethodRecord[]>([]);
-  const [pmLoading, setPmLoading] = useState(false);
-  const [pmSaving, setPmSaving] = useState(false);
-  const [editingPmId, setEditingPmId] = useState<number | null>(null);
-  const [pmCode, setPmCode] = useState('');
-  const [pmNameEn, setPmNameEn] = useState('');
-  const [pmNameAr, setPmNameAr] = useState('');
-  const [pmDescEn, setPmDescEn] = useState('');
-  const [pmDescAr, setPmDescAr] = useState('');
-  const [pmInstrEn, setPmInstrEn] = useState('');
-  const [pmInstrAr, setPmInstrAr] = useState('');
-  const [pmAccountLabelEn, setPmAccountLabelEn] = useState('');
-  const [pmAccountLabelAr, setPmAccountLabelAr] = useState('');
-  const [pmAccountValue, setPmAccountValue] = useState('');
-  const [pmIconType, setPmIconType] = useState<'instapay' | 'card' | 'cod' | 'custom'>('custom');
-  const [pmRequiresSenderName, setPmRequiresSenderName] = useState(false);
-  const [pmRequiresSenderPhone, setPmRequiresSenderPhone] = useState(false);
-  const [pmRequiresTxRef, setPmRequiresTxRef] = useState(false);
-  const [pmRequiresScreenshot, setPmRequiresScreenshot] = useState(false);
-  const [pmIsActive, setPmIsActive] = useState(true);
-  const [pmSortOrder, setPmSortOrder] = useState('10');
-
   // Staff Team & Granular Permissions State
   const [staffList, setStaffList] = useState<StaffMember[]>([]);
   const [staffLoading, setStaffLoading] = useState(false);
@@ -288,23 +272,128 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const canStaff = hasPermission(user, 'manage_staff');
   const canPayments = hasPermission(user, 'manage_payments');
   const canChat = hasPermission(user, 'manage_chat');
+  const canSettings = hasPermission(user, 'manage_settings');
+
+  const adminPush = useWebNotifications({
+    enabled: isStaffOrAdmin,
+    lang,
+  });
+
+  const selectTab = useCallback((nextTab: AdminSectionKey) => {
+    setTab(nextTab);
+    if (typeof window !== 'undefined') {
+      const targetUrl =
+        nextTab === 'overview'
+          ? '/admin'
+          : `/admin/${nextTab === 'site_settings' ? 'site-settings' : nextTab}`;
+      if (window.location.pathname !== targetUrl) {
+        window.history.replaceState({}, '', targetUrl);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onPopState = () => {
+      const parsed = parseAdminSection(window.location.pathname, window.location.search);
+      if (parsed) setTab(parsed);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const loadAdminCategories = useCallback(async () => {
+    try {
+      const res = await apiFetch<{ categories: CategoryRecord[] }>('/api/admin/categories');
+      setDynamicCats(Array.isArray(res?.categories) ? res.categories : []);
+    } catch {
+      try {
+        const pubRes = await apiFetch<{ categories: CategoryRecord[] }>('/api/categories');
+        setDynamicCats(Array.isArray(pubRes?.categories) ? pubRes.categories : []);
+      } catch {
+        // ignore fallback
+      }
+    }
+  }, []);
+
+  const handleConfigRefresh = useCallback(async () => {
+    await loadAdminCategories();
+    await onRefreshProducts();
+    await onRefreshSiteConfig?.();
+  }, [loadAdminCategories, onRefreshProducts, onRefreshSiteConfig]);
+
+  const categoryOptions = useMemo(() => {
+    const map = new Map<string, { id: string; labelAr: string }>();
+    if (dynamicCats.length > 0) {
+      for (const dc of dynamicCats) {
+        map.set(dc.slug, { id: dc.slug, labelAr: dc.name_ar });
+      }
+    } else {
+      for (const c of CATEGORIES) {
+        map.set(c.id, { id: c.id, labelAr: c.labelAr });
+      }
+    }
+    if (products.some((p) => p.category === 'uncategorized') && !map.has('uncategorized')) {
+      map.set('uncategorized', { id: 'uncategorized', labelAr: 'بدون تصنيف' });
+    }
+    return Array.from(map.values());
+  }, [dynamicCats, products]);
+
+  const categoryLabelMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const c of CATEGORIES) {
+      map.set(c.id, c.labelAr);
+    }
+    for (const dc of dynamicCats) {
+      map.set(dc.slug, dc.name_ar);
+    }
+    map.set('uncategorized', 'بدون تصنيف');
+    return map;
+  }, [dynamicCats]);
+
+  useEffect(() => {
+    if (categoryOptions.length > 0 && !categoryOptions.some((c) => c.id === newCategory)) {
+      setNewCategory(categoryOptions[0].id as ProductCategory);
+    }
+  }, [categoryOptions, newCategory]);
 
   const sidebarItems = useMemo(
     () => [
-      { id: 'overview' as AdminSection, label: 'نظرة عامة', icon: LayoutDashboard, visible: true },
-      { id: 'store' as AdminSection, label: 'المتجر والمخزون', icon: Boxes, visible: canProducts },
-      { id: 'products' as AdminSection, label: 'التصنيفات والمنتجات', icon: Package, visible: canProducts },
-      { id: 'orders' as AdminSection, label: 'تتبع الطلبات والشحن', icon: Truck, visible: canOrders },
-      { id: 'customers' as AdminSection, label: 'العملاء (CRM)', icon: Users, visible: canCustomers },
-      { id: 'staff' as AdminSection, label: 'الموظفون والصلاحيات', icon: UserCog, visible: canStaff },
+      { id: 'overview' as AdminSectionKey, label: 'نظرة عامة', icon: LayoutDashboard, visible: true },
+      { id: 'store' as AdminSectionKey, label: 'المتجر والمخزون', icon: Boxes, visible: canProducts },
+      { id: 'products' as AdminSectionKey, label: 'المنتجات والأسعار', icon: Package, visible: canProducts },
       {
-        id: 'payments_chat' as AdminSection,
-        label: 'طرق الدفع والمحادثات',
-        icon: CreditCard,
-        visible: canPayments || canChat,
+        id: 'categories' as AdminSectionKey,
+        label: 'التصنيفات (/category)',
+        icon: FolderTree,
+        visible: canProducts || canSettings,
       },
+      {
+        id: 'brands' as AdminSectionKey,
+        label: 'العلامات التجارية (/mark)',
+        icon: Tag,
+        visible: canProducts || canSettings,
+      },
+      { id: 'orders' as AdminSectionKey, label: 'تتبع الطلبات والشحن', icon: Truck, visible: canOrders },
+      { id: 'customers' as AdminSectionKey, label: 'العملاء (CRM)', icon: Users, visible: canCustomers },
+      { id: 'staff' as AdminSectionKey, label: 'الموظفون والصلاحيات', icon: UserCog, visible: canStaff },
+      {
+        id: 'payments' as AdminSectionKey,
+        label: 'إدارة الدفع والمدفوعات',
+        icon: CreditCard,
+        visible: canPayments,
+      },
+      {
+        id: 'messages' as AdminSectionKey,
+        label: 'الرسائل والمحادثات',
+        icon: MessageSquare,
+        visible: canChat,
+      },
+      { id: 'pages' as AdminSectionKey, label: 'الصفحات والمحرر المرئي', icon: FileText, visible: canSettings },
+      { id: 'navigation' as AdminSectionKey, label: 'القوائم وأقسام الرئيسية', icon: LayoutList, visible: canSettings },
+      { id: 'site_settings' as AdminSectionKey, label: 'إعدادات الموقع والهوية', icon: Palette, visible: canSettings },
     ],
-    [canProducts, canOrders, canCustomers, canStaff, canPayments, canChat]
+    [canProducts, canOrders, canCustomers, canStaff, canPayments, canChat, canSettings]
   );
 
   const visibleSidebarItems = useMemo(
@@ -316,16 +405,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   useEffect(() => {
     if (!isStaffOrAdmin) return;
     if (!visibleSidebarItems.some((i) => i.id === tab)) {
-      setTab('overview');
+      selectTab('overview');
     }
-    if (tab === 'payments_chat') {
-      if (paymentsChatSubTab === 'payments' && !canPayments && canChat) {
-        setPaymentsChatSubTab('chat');
-      } else if (paymentsChatSubTab === 'chat' && !canChat && canPayments) {
-        setPaymentsChatSubTab('payments');
-      }
-    }
-  }, [isStaffOrAdmin, tab, visibleSidebarItems, paymentsChatSubTab, canPayments, canChat]);
+  }, [isStaffOrAdmin, tab, visibleSidebarItems, selectTab]);
 
   const newAutoBenchmark = useMemo(
     () =>
@@ -418,49 +500,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   }, [isStaffOrAdmin, canCustomers, handleApiAuthOrError]);
 
-  const loadPaymentMethods = useCallback(async () => {
-    if (!isStaffOrAdmin || !canPayments) return;
-    setPmLoading(true);
-    try {
-      const res = await apiFetch<{ paymentMethods: PaymentMethodRecord[] }>('/api/admin/payment-methods');
-      setPaymentMethods(res.paymentMethods || []);
-    } catch (err: any) {
-      await handleApiAuthOrError(err, 'تعذر تحميل طرق الدفع.');
-    } finally {
-      setPmLoading(false);
-    }
-  }, [isStaffOrAdmin, canPayments, handleApiAuthOrError]);
-
-  const loadChatRooms = useCallback(async () => {
-    if (!isStaffOrAdmin || !canChat) return;
-    try {
-      const res = await apiFetch<{ rooms: ChatRoom[] }>('/api/chat/rooms');
-      setRooms(res.rooms || []);
-      setSelectedRoomCode((prev) => prev || res.rooms?.[0]?.room_code || '');
-    } catch (err: any) {
-      if (err?.status === 401) {
-        await handleApiAuthOrError(err, 'Session expired');
-      }
-    }
-  }, [isStaffOrAdmin, canChat, handleApiAuthOrError]);
-
-  const loadRoomMessages = useCallback(
-    async (code: string) => {
-      if (!isStaffOrAdmin || !canChat || !code) return;
-      try {
-        const res = await apiFetch<{ messages: ChatMessage[] }>(
-          `/api/chat/messages?roomCode=${encodeURIComponent(code)}`
-        );
-        setRoomMessages(res.messages || []);
-      } catch (err: any) {
-        if (err?.status === 401) {
-          await handleApiAuthOrError(err, 'Session expired');
-        }
-      }
-    },
-    [isStaffOrAdmin, canChat, handleApiAuthOrError]
-  );
-
   const loadStaffMembers = useCallback(async () => {
     if (!isStaffOrAdmin || !canStaff) return;
     setStaffLoading(true);
@@ -483,9 +522,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   useEffect(() => {
     if (!isStaffOrAdmin) return;
     loadOverview();
-    if (canChat) loadChatRooms();
-    if (canPayments) loadPaymentMethods();
-  }, [isStaffOrAdmin, canChat, canPayments, loadOverview, loadChatRooms, loadPaymentMethods]);
+    loadAdminCategories();
+  }, [isStaffOrAdmin, loadOverview, loadAdminCategories]);
 
   useEffect(() => {
     setStatusMessage('');
@@ -503,27 +541,21 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     if (tab === 'orders' && canOrders) loadOrders();
     if (tab === 'customers' && canCustomers) loadCustomers();
     if (tab === 'staff' && canStaff) loadStaffMembers();
-    if (tab === 'payments_chat') {
-      if (canPayments) loadPaymentMethods();
-      if (canChat) loadChatRooms();
-    }
+    if (tab === 'products' || tab === 'store') loadAdminCategories();
   }, [
     isStaffOrAdmin,
     tab,
     canOrders,
     canCustomers,
     canStaff,
-    canPayments,
-    canChat,
     loadOverview,
     loadOrders,
     loadCustomers,
     loadStaffMembers,
-    loadPaymentMethods,
-    loadChatRooms,
+    loadAdminCategories,
   ]);
 
-  // Poll overview notifications every 20s and live chat every 3s when open
+  // Poll overview notifications every 20s
   useEffect(() => {
     if (!isStaffOrAdmin) return;
     const timer = window.setInterval(() => {
@@ -531,27 +563,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }, 20000);
     return () => window.clearInterval(timer);
   }, [isStaffOrAdmin, loadOverview]);
-
-  useEffect(() => {
-    if (!isStaffOrAdmin || !canChat || tab !== 'payments_chat' || paymentsChatSubTab !== 'chat') return;
-    const timer = window.setInterval(() => {
-      loadChatRooms();
-      if (selectedRoomCode) loadRoomMessages(selectedRoomCode);
-    }, 3000);
-    return () => window.clearInterval(timer);
-  }, [isStaffOrAdmin, canChat, tab, paymentsChatSubTab, selectedRoomCode, loadChatRooms, loadRoomMessages]);
-
-  useEffect(() => {
-    if (
-      isStaffOrAdmin &&
-      canChat &&
-      tab === 'payments_chat' &&
-      paymentsChatSubTab === 'chat' &&
-      selectedRoomCode
-    ) {
-      loadRoomMessages(selectedRoomCode);
-    }
-  }, [selectedRoomCode, tab, paymentsChatSubTab, isStaffOrAdmin, canChat, loadRoomMessages]);
 
   const handleAdminAuth = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -816,50 +827,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  const handleSendStaffReply = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!staffReply.trim() || !selectedRoomCode || sendingReply) return;
-    setSendingReply(true);
-    setErrorMessage('');
-    try {
-      const res = await apiFetch<{ message: ChatMessage }>('/api/chat/send', {
-        method: 'POST',
-        body: JSON.stringify({
-          roomCode: selectedRoomCode,
-          senderType: 'staff',
-          senderName: user?.name || 'دعم PC Zone Store',
-          messageText: staffReply.trim(),
-        }),
-      });
-      setStaffReply('');
-      if (res?.message) {
-        setRoomMessages((prev) =>
-          prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]
-        );
-      }
-      await loadRoomMessages(selectedRoomCode);
-      await loadChatRooms();
-    } catch (err: any) {
-      await handleApiAuthOrError(err, 'فشل إرسال الرد');
-    } finally {
-      setSendingReply(false);
-    }
-  };
-
-  const handleToggleRoomStatus = async (room: ChatRoom) => {
-    const nextStatus = room.status === 'closed' ? 'open' : 'closed';
-    try {
-      await apiFetch(`/api/admin/chat/rooms/${encodeURIComponent(room.room_code)}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status: nextStatus }),
-      });
-      await loadChatRooms();
-      await loadOverview();
-    } catch (err: any) {
-      await handleApiAuthOrError(err, 'فشل تحديث حالة المحادثة');
-    }
-  };
-
   const handleAddStaff = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage('');
@@ -965,141 +932,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  const resetPaymentMethodForm = () => {
-    setEditingPmId(null);
-    setPmCode('');
-    setPmNameEn('');
-    setPmNameAr('');
-    setPmDescEn('');
-    setPmDescAr('');
-    setPmInstrEn('');
-    setPmInstrAr('');
-    setPmAccountLabelEn('');
-    setPmAccountLabelAr('');
-    setPmAccountValue('');
-    setPmIconType('custom');
-    setPmRequiresSenderName(false);
-    setPmRequiresSenderPhone(false);
-    setPmRequiresTxRef(false);
-    setPmRequiresScreenshot(false);
-    setPmIsActive(true);
-    setPmSortOrder('10');
-  };
-
-  const startEditPaymentMethod = (pm: PaymentMethodRecord) => {
-    setEditingPmId(pm.id);
-    setPmCode(pm.code);
-    setPmNameEn(pm.name_en);
-    setPmNameAr(pm.name_ar);
-    setPmDescEn(pm.description_en || '');
-    setPmDescAr(pm.description_ar || '');
-    setPmInstrEn(pm.instructions_en || '');
-    setPmInstrAr(pm.instructions_ar || '');
-    setPmAccountLabelEn(pm.account_label_en || '');
-    setPmAccountLabelAr(pm.account_label_ar || '');
-    setPmAccountValue(pm.account_value || '');
-    setPmIconType(pm.icon_type || 'custom');
-    setPmRequiresSenderName(Boolean(pm.requires_sender_name));
-    setPmRequiresSenderPhone(Boolean(pm.requires_sender_phone));
-    setPmRequiresTxRef(Boolean(pm.requires_tx_ref));
-    setPmRequiresScreenshot(Boolean(pm.requires_screenshot));
-    setPmIsActive(Boolean(pm.is_active));
-    setPmSortOrder(String(pm.sort_order ?? 10));
-  };
-
-  const handleSavePaymentMethod = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMessage('');
-    setStatusMessage('');
-    setPmSaving(true);
-    try {
-      const payload = {
-        code: pmCode.trim(),
-        name_en: pmNameEn.trim(),
-        name_ar: pmNameAr.trim() || pmNameEn.trim(),
-        description_en: pmDescEn.trim(),
-        description_ar: pmDescAr.trim(),
-        instructions_en: pmInstrEn.trim(),
-        instructions_ar: pmInstrAr.trim(),
-        account_label_en: pmAccountLabelEn.trim(),
-        account_label_ar: pmAccountLabelAr.trim(),
-        account_value: pmAccountValue.trim(),
-        icon_type: pmIconType,
-        requires_sender_name: pmRequiresSenderName,
-        requires_sender_phone: pmRequiresSenderPhone,
-        requires_tx_ref: pmRequiresTxRef,
-        requires_screenshot: pmRequiresScreenshot,
-        is_active: pmIsActive,
-        sort_order: Number(pmSortOrder) || 10,
-      };
-
-      if (editingPmId) {
-        await apiFetch(`/api/admin/payment-methods/${editingPmId}`, {
-          method: 'PATCH',
-          body: JSON.stringify(payload),
-        });
-        setStatusMessage('تم تحديث وسيلة الدفع بنجاح.');
-      } else {
-        await apiFetch('/api/admin/payment-methods', {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        });
-        setStatusMessage('تمت إضافة وسيلة الدفع الجديدة بنجاح.');
-      }
-      resetPaymentMethodForm();
-      await loadPaymentMethods();
-      await onRefreshPaymentMethods?.();
-    } catch (err: any) {
-      await handleApiAuthOrError(err, 'فشل حفظ وسيلة الدفع.');
-    } finally {
-      setPmSaving(false);
-    }
-  };
-
-  const handleTogglePaymentMethodActive = async (pm: PaymentMethodRecord) => {
-    setErrorMessage('');
-    setStatusMessage('');
-    try {
-      await apiFetch(`/api/admin/payment-methods/${pm.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ is_active: !pm.is_active }),
-      });
-      await loadPaymentMethods();
-      await onRefreshPaymentMethods?.();
-    } catch (err: any) {
-      await handleApiAuthOrError(err, 'فشل تحديث وسيلة الدفع');
-    }
-  };
-
-  const handleDeletePaymentMethod = async (id: number) => {
-    setErrorMessage('');
-    setStatusMessage('');
-    try {
-      await apiFetch(`/api/admin/payment-methods/${id}`, { method: 'DELETE' });
-      if (editingPmId === id) resetPaymentMethodForm();
-      setStatusMessage('تم حذف وسيلة الدفع.');
-      await loadPaymentMethods();
-      await onRefreshPaymentMethods?.();
-    } catch (err: any) {
-      await handleApiAuthOrError(err, 'فشل حذف وسيلة الدفع');
-    }
-  };
-
   const navigateFromAlert = (target: AdminAlertItem['targetTab']) => {
     setNotificationsOpen(false);
-    if (target === 'chat') {
-      setTab('payments_chat');
-      setPaymentsChatSubTab('chat');
+    if (target === 'chat' || target === 'messages') {
+      selectTab('messages');
       return;
     }
     if (target === 'payments') {
-      setTab('payments_chat');
-      setPaymentsChatSubTab('payments');
+      selectTab('payments');
       return;
     }
-    if (target === 'store' || target === 'orders' || target === 'products' || target === 'customers' || target === 'staff' || target === 'overview') {
-      setTab(target);
-    }
+    selectTab(target as AdminSectionKey);
   };
 
   const filteredStoreProducts = useMemo(() => {
@@ -1247,7 +1090,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   }
 
   const activeSectionMeta = visibleSidebarItems.find((i) => i.id === tab) || visibleSidebarItems[0];
-  const activeRoom = rooms.find((r) => r.room_code === selectedRoomCode);
 
   const renderSidebarNav = () => (
     <div className="flex flex-col h-full bg-[#162A45] text-white">
@@ -1280,7 +1122,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               key={item.id}
               type="button"
               onClick={() => {
-                setTab(item.id);
+                selectTab(item.id);
                 setMobileSidebarOpen(false);
               }}
               className={`w-full flex items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
@@ -1298,7 +1140,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   {overviewSummary.pendingOrdersCount}
                 </span>
               )}
-              {item.id === 'payments_chat' && canChat && overviewSummary.openChatsCount > 0 && (
+              {item.id === 'payments' && (overviewSummary.pendingPaymentsCount || 0) > 0 && (
+                <span className="font-mono-num text-[11px] opacity-90">
+                  {overviewSummary.pendingPaymentsCount}
+                </span>
+              )}
+              {item.id === 'messages' && canChat && overviewSummary.openChatsCount > 0 && (
                 <span className="font-mono-num text-[11px] opacity-90">
                   {overviewSummary.openChatsCount}
                 </span>
@@ -1325,9 +1172,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   );
 
   return (
-    <div dir="rtl" className="min-h-screen bg-[#F4F7FA] dark:bg-[#09111e] text-slate-900 dark:text-slate-100 flex">
-      {/* Desktop Right Sidebar (RTL) */}
-      <aside className="hidden lg:block w-64 xl:w-72 shrink-0 border-e border-slate-200 dark:border-slate-800 sticky top-0 h-screen">
+    <div dir="rtl" className="min-h-screen bg-[#F4F7FA] dark:bg-[#09111e] text-slate-900 dark:text-slate-100">
+      {/* Desktop Fixed Right Sidebar (RTL) */}
+      <aside className="hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 lg:start-0 lg:w-72 border-e border-slate-200 dark:border-slate-800 z-30">
         {renderSidebarNav()}
       </aside>
 
@@ -1345,9 +1192,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       )}
 
       {/* Main Content Shell */}
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="lg:ps-72 min-w-0 flex flex-col min-h-screen">
         {/* Topbar */}
-        <header className="sticky top-0 z-30 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+        <header className="sticky top-0 z-20 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -1368,19 +1215,44 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            {/* Web Push Activation */}
+            <button
+              type="button"
+              onClick={() => {
+                void adminPush.subscribePush();
+              }}
+              disabled={adminPush.subscribing}
+              className={`hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-bold cursor-pointer ${
+                adminPush.permission === 'granted'
+                  ? 'border-emerald-200 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300'
+                  : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:border-[#0099E5]'
+              }`}
+            >
+              <BellRing className="w-3.5 h-3.5 text-[#0099E5]" />
+              <span>
+                {adminPush.permission === 'granted' ? 'إشعارات الويب مفعلة' : 'تفعيل إشعارات الويب'}
+              </span>
+            </button>
+
             {/* Notifications Bell */}
             <div className="relative">
               <button
                 type="button"
-                onClick={() => setNotificationsOpen((v) => !v)}
-                aria-label={`التنبيهات (${alerts.length})`}
+                onClick={() => {
+                  const next = !notificationsOpen;
+                  setNotificationsOpen(next);
+                  if (next && adminPush.unreadCount > 0) {
+                    void adminPush.markAllRead();
+                  }
+                }}
+                aria-label={`التنبيهات (${alerts.length + adminPush.unreadCount})`}
                 aria-expanded={notificationsOpen}
                 className="relative w-10 h-10 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:border-[#0099E5] flex items-center justify-center cursor-pointer"
               >
                 <Bell className="w-4 h-4 text-slate-700 dark:text-slate-200" />
-                {alerts.length > 0 && (
+                {(alerts.length + adminPush.unreadCount) > 0 && (
                   <span className="absolute -top-1.5 -start-1.5 min-w-[19px] h-[19px] px-1 rounded-full bg-rose-600 text-white text-[10px] font-extrabold flex items-center justify-center font-mono-num">
-                    {alerts.length}
+                    {alerts.length + adminPush.unreadCount}
                   </span>
                 )}
               </button>
@@ -1389,18 +1261,32 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 <div className="absolute end-0 top-full mt-2 w-80 max-w-[90vw] rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl z-40 overflow-hidden">
                   <div className="px-4 py-3 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
                     <span className="text-xs font-extrabold text-slate-900 dark:text-white">
-                      التنبيهات النشطة ({alerts.length})
+                      التنبيهات والإشعارات ({alerts.length + adminPush.notifications.length})
                     </span>
                     <button
                       type="button"
-                      onClick={loadOverview}
+                      onClick={() => {
+                        void loadOverview();
+                        void adminPush.pollNow();
+                      }}
                       className="text-[11px] font-bold text-[#0099E5] hover:underline cursor-pointer"
                     >
                       تحديث
                     </button>
                   </div>
                   <div className="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
-                    {alerts.length === 0 ? (
+                    {adminPush.notifications.slice(0, 5).map((notif) => (
+                      <div
+                        key={`push-${notif.id}`}
+                        className="px-4 py-2.5 bg-sky-50/40 dark:bg-sky-950/20 text-start"
+                      >
+                        <div className="text-xs font-extrabold text-[#0099E5]">{notif.title_ar}</div>
+                        <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 truncate">
+                          {notif.body_ar}
+                        </div>
+                      </div>
+                    ))}
+                    {alerts.length === 0 && adminPush.notifications.length === 0 ? (
                       <div className="p-6 text-center text-xs text-slate-500">
                         لا توجد تنبيهات نشطة حالياً.
                       </div>
@@ -1485,6 +1371,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           )}
 
           {/* SECTION 1: OVERVIEW */}
+          <ErrorBoundary
+            key={tab}
+            lang={lang}
+            titleAr="تعذر عرض هذا القسم في لوحة الإدارة"
+            titleEn="Unable to render this admin section"
+            onReset={() => selectTab('overview')}
+          >
           {tab === 'overview' && (
             <div className="space-y-5">
               <div className="flex items-center justify-between">
@@ -1551,6 +1444,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </div>
                 )}
 
+                {canPayments && (
+                  <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-1">
+                    <div className="text-xs font-bold text-slate-500">مدفوعات بانتظار المراجعة</div>
+                    <div className="text-2xl font-extrabold font-mono-num text-[#0099E5]">
+                      {overviewSummary.pendingPaymentsCount ?? 0}
+                    </div>
+                    <div className="text-[11px] font-semibold text-slate-500">
+                      تحويلات إنستاباي وبطاقات
+                    </div>
+                  </div>
+                )}
+
                 {hasPermission(user, 'manage_settings') && (
                   <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-1">
                     <div className="text-xs font-bold text-slate-500">صلاحيات الإدارة والنظام</div>
@@ -1610,7 +1515,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           <button
                             key={item.id}
                             type="button"
-                            onClick={() => setTab(item.id)}
+                            onClick={() => selectTab(item.id)}
                             className="flex items-center justify-between px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-800 hover:border-[#0099E5] text-xs font-bold text-slate-800 dark:text-slate-200 transition-colors cursor-pointer"
                           >
                             <span className="flex items-center gap-2">
@@ -1648,7 +1553,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-bold"
                 >
                   <option value="all">جميع التصنيفات</option>
-                  {CATEGORIES.map((c) => (
+                  {categoryOptions.map((c) => (
                     <option key={c.id} value={c.id}>
                       {c.labelAr}
                     </option>
@@ -1712,7 +1617,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               </div>
                             </td>
                             <td className="py-3 px-4 text-xs font-semibold">
-                              {CATEGORIES.find((c) => c.id === p.category)?.labelAr || p.category}
+                              {categoryLabelMap.get(p.category) || p.category}
                             </td>
                             <td className="py-3 px-4 text-xs whitespace-nowrap">
                               <span className="font-mono-num font-extrabold text-[#0099E5]">
@@ -1813,7 +1718,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       onChange={(e) => setNewCategory(e.target.value as ProductCategory)}
                       className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm"
                     >
-                      {CATEGORIES.map((c) => (
+                      {categoryOptions.map((c) => (
                         <option key={c.id} value={c.id}>
                           {c.labelAr}
                         </option>
@@ -2152,7 +2057,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               </div>
                             </td>
                             <td className="py-3 px-4 text-xs font-semibold">
-                              {CATEGORIES.find((c) => c.id === p.category)?.labelAr || p.category}
+                              {categoryLabelMap.get(p.category) || p.category}
                             </td>
                             <td className="py-3 px-4 text-xs whitespace-nowrap">
                               <span className="font-mono-num font-extrabold text-[#0099E5]">
@@ -2519,9 +2424,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      setSelectedRoomCode(c.chatRoomCode!);
-                                      setTab('payments_chat');
-                                      setPaymentsChatSubTab('chat');
+                                      setInitialMessageRoomCode(c.chatRoomCode!);
+                                      selectTab('messages');
                                     }}
                                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#162A45] text-white text-[11px] font-bold hover:bg-[#0099E5] cursor-pointer"
                                   >
@@ -2853,488 +2757,56 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
           )}
 
-          {/* SECTION 7: PAYMENT METHODS & LIVE CHAT */}
-          {tab === 'payments_chat' && (canPayments || canChat) && (
-            <div className="space-y-5">
-              <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
-                {canPayments && (
-                  <button
-                    type="button"
-                    onClick={() => setPaymentsChatSubTab('payments')}
-                    className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                      paymentsChatSubTab === 'payments'
-                        ? 'bg-[#162A45] text-white'
-                        : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200'
-                    }`}
-                  >
-                    <CreditCard className="w-4 h-4" />
-                    <span>طرق الدفع</span>
-                  </button>
-                )}
-                {canChat && (
-                  <button
-                    type="button"
-                    onClick={() => setPaymentsChatSubTab('chat')}
-                    className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                      paymentsChatSubTab === 'chat'
-                        ? 'bg-[#162A45] text-white'
-                        : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200'
-                    }`}
-                  >
-                    <MessageSquare className="w-4 h-4" />
-                    <span>المحادثات المباشرة ({rooms.length})</span>
-                  </button>
-                )}
-              </div>
-
-              {paymentsChatSubTab === 'payments' && canPayments && (
-                <div className="space-y-6">
-                  <form
-                    onSubmit={handleSavePaymentMethod}
-                    className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 space-y-4"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h2 className="text-base font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
-                        <CreditCard className="w-4 h-4 text-[#0099E5]" />
-                        <span>{editingPmId ? 'تعديل وسيلة الدفع' : 'إضافة وسيلة دفع جديدة'}</span>
-                      </h2>
-                      {editingPmId && (
-                        <button
-                          type="button"
-                          onClick={resetPaymentMethodForm}
-                          className="text-xs font-bold text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-                        >
-                          إلغاء التعديل
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                      <div>
-                        <label className="block text-xs font-bold mb-1">الكود البرمجي *</label>
-                        <input
-                          type="text"
-                          required
-                          dir="ltr"
-                          disabled={Boolean(editingPmId)}
-                          value={pmCode}
-                          onChange={(e) => setPmCode(e.target.value)}
-                          placeholder="bank_transfer"
-                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-mono-num disabled:opacity-60 text-start"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-bold mb-1">الاسم (إنجليزي) *</label>
-                        <input
-                          type="text"
-                          required
-                          dir="ltr"
-                          value={pmNameEn}
-                          onChange={(e) => setPmNameEn(e.target.value)}
-                          placeholder="Bank Transfer (CIB / NBE)"
-                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-start"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-bold mb-1">الاسم (عربي)</label>
-                        <input
-                          type="text"
-                          value={pmNameAr}
-                          onChange={(e) => setPmNameAr(e.target.value)}
-                          placeholder="تحويل بنكي (CIB / الأهلي)"
-                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs"
-                        />
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className="block text-xs font-bold mb-1">الأيقونة</label>
-                          <select
-                            value={pmIconType}
-                            onChange={(e) =>
-                              setPmIconType(e.target.value as 'instapay' | 'card' | 'cod' | 'custom')
-                            }
-                            className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-2 text-xs"
-                          >
-                            <option value="instapay">InstaPay</option>
-                            <option value="card">Card / Visa</option>
-                            <option value="cod">COD</option>
-                            <option value="custom">Custom</option>
-                          </select>
-                        </div>
-                        <div>
-                          <label className="block text-xs font-bold mb-1">الترتيب</label>
-                          <input
-                            type="number"
-                            min={0}
-                            max={999}
-                            value={pmSortOrder}
-                            onChange={(e) => setPmSortOrder(e.target.value)}
-                            className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-2 text-xs font-mono-num"
-                          />
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-bold mb-1">الوصف المختصر (EN)</label>
-                        <input
-                          type="text"
-                          dir="ltr"
-                          value={pmDescEn}
-                          onChange={(e) => setPmDescEn(e.target.value)}
-                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-start"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-bold mb-1">الوصف المختصر (AR)</label>
-                        <input
-                          type="text"
-                          value={pmDescAr}
-                          onChange={(e) => setPmDescAr(e.target.value)}
-                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-bold mb-1">عنوان الحساب (EN/AR)</label>
-                        <input
-                          type="text"
-                          value={pmAccountLabelAr || pmAccountLabelEn}
-                          onChange={(e) => {
-                            setPmAccountLabelAr(e.target.value);
-                            if (!pmAccountLabelEn) setPmAccountLabelEn(e.target.value);
-                          }}
-                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-bold mb-1">قيمة الحساب (تظهر للعميل)</label>
-                        <input
-                          type="text"
-                          dir="ltr"
-                          value={pmAccountValue}
-                          onChange={(e) => setPmAccountValue(e.target.value)}
-                          placeholder="pczonestore@instapay"
-                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs font-mono-num text-start"
-                        />
-                      </div>
-
-                      <div className="sm:col-span-2">
-                        <label className="block text-xs font-bold mb-1">التعليمات للعميل (EN)</label>
-                        <input
-                          type="text"
-                          dir="ltr"
-                          value={pmInstrEn}
-                          onChange={(e) => setPmInstrEn(e.target.value)}
-                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-start"
-                        />
-                      </div>
-
-                      <div className="sm:col-span-2">
-                        <label className="block text-xs font-bold mb-1">التعليمات للعميل (AR)</label>
-                        <input
-                          type="text"
-                          value={pmInstrAr}
-                          onChange={(e) => setPmInstrAr(e.target.value)}
-                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs"
-                        />
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
-                      <div className="flex flex-wrap items-center gap-4 text-xs font-bold">
-                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={pmIsActive}
-                            onChange={(e) => setPmIsActive(e.target.checked)}
-                            className="w-4 h-4 accent-[#0099E5]"
-                          />
-                          <span>مفعل</span>
-                        </label>
-                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={pmRequiresSenderName}
-                            onChange={(e) => setPmRequiresSenderName(e.target.checked)}
-                            className="w-4 h-4 accent-[#0099E5]"
-                          />
-                          <span>يتطلب اسم المرسل</span>
-                        </label>
-                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={pmRequiresSenderPhone}
-                            onChange={(e) => setPmRequiresSenderPhone(e.target.checked)}
-                            className="w-4 h-4 accent-[#0099E5]"
-                          />
-                          <span>يتطلب رقم الهاتف</span>
-                        </label>
-                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={pmRequiresTxRef}
-                            onChange={(e) => setPmRequiresTxRef(e.target.checked)}
-                            className="w-4 h-4 accent-[#0099E5]"
-                          />
-                          <span>يتطلب رقم مرجعي</span>
-                        </label>
-                        <label className="inline-flex items-center gap-1.5 cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={pmRequiresScreenshot}
-                            onChange={(e) => setPmRequiresScreenshot(e.target.checked)}
-                            className="w-4 h-4 accent-[#0099E5]"
-                          />
-                          <span>يتطلب سكرين شوت</span>
-                        </label>
-                      </div>
-
-                      <button
-                        type="submit"
-                        disabled={pmSaving}
-                        className="px-5 py-2.5 rounded-xl bg-[#162A45] hover:bg-[#0099E5] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
-                      >
-                        {pmSaving ? 'جاري الحفظ...' : editingPmId ? 'حفظ التعديلات' : 'إضافة وسيلة الدفع'}
-                      </button>
-                    </div>
-                  </form>
-
-                  <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <h3 className="text-sm font-extrabold">
-                        وسائل الدفع المتاحة ({paymentMethods.length})
-                      </h3>
-                      <button
-                        type="button"
-                        onClick={loadPaymentMethods}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold cursor-pointer"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5" />
-                        <span>تحديث</span>
-                      </button>
-                    </div>
-
-                    {pmLoading ? (
-                      <p className="text-xs text-slate-500">جاري التحميل...</p>
-                    ) : (
-                      <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                        {paymentMethods.map((pm) => (
-                          <div
-                            key={pm.id}
-                            className="py-3.5 flex flex-wrap items-center justify-between gap-3"
-                          >
-                            <div className="space-y-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-bold text-sm text-slate-900 dark:text-white">
-                                  {pm.name_ar || pm.name_en}
-                                </span>
-                                <span className="text-[11px] font-mono-num text-slate-500">
-                                  ({pm.code})
-                                </span>
-                                <span
-                                  className={`text-xs font-extrabold ${
-                                    pm.is_active
-                                      ? 'text-emerald-700 dark:text-emerald-400'
-                                      : 'text-rose-600 dark:text-rose-400'
-                                  }`}
-                                >
-                                  — {pm.is_active ? 'مفعل' : 'معطل'}
-                                </span>
-                              </div>
-                              <div className="text-xs text-slate-500">
-                                {pm.description_ar || pm.description_en}
-                                {pm.account_value && (
-                                  <span className="ms-2 font-mono-num font-bold text-[#0099E5]">
-                                    · {pm.account_value}
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => handleTogglePaymentMethodActive(pm)}
-                                className={`px-3 py-1.5 rounded-xl text-xs font-bold border cursor-pointer ${
-                                  pm.is_active
-                                    ? 'border-amber-200 dark:border-amber-800 text-amber-700 dark:text-amber-300'
-                                    : 'border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'
-                                }`}
-                              >
-                                {pm.is_active ? 'تعطيل' : 'تفعيل'}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => startEditPaymentMethod(pm)}
-                                aria-label={`تعديل ${pm.code}`}
-                                className="p-2 rounded-lg text-[#0099E5] hover:bg-sky-50 dark:hover:bg-slate-800 cursor-pointer"
-                              >
-                                <Pencil className="w-4 h-4" />
-                              </button>
-                              {pm.code !== 'cod' && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeletePaymentMethod(pm.id)}
-                                  aria-label={`حذف ${pm.code}`}
-                                  className="p-2 rounded-lg text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 cursor-pointer"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {paymentsChatSubTab === 'chat' && canChat && (
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-4 min-h-[460px]">
-                  <div className="md:col-span-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3 space-y-2 overflow-y-auto max-h-[520px]">
-                    <div className="flex items-center justify-between px-2 py-1">
-                      <span className="text-xs font-extrabold text-slate-500">
-                        المحادثات ({rooms.length})
-                      </span>
-                      <button
-                        type="button"
-                        onClick={loadChatRooms}
-                        aria-label="تحديث المحادثات"
-                        className="p-1 text-slate-500 hover:text-[#0099E5] cursor-pointer"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    {rooms.length === 0 && (
-                      <p className="text-xs text-slate-500 text-center py-8">
-                        لا توجد رسائل عملاء بعد.
-                      </p>
-                    )}
-                    {rooms.map((r) => (
-                      <button
-                        key={r.room_code}
-                        type="button"
-                        onClick={() => setSelectedRoomCode(r.room_code)}
-                        className={`w-full text-start p-3 rounded-xl border transition-colors cursor-pointer ${
-                          selectedRoomCode === r.room_code
-                            ? 'border-[#0099E5] bg-sky-50 dark:bg-sky-950/40'
-                            : 'border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                            {r.customer_name}
-                          </span>
-                          <span
-                            className={`text-[11px] font-extrabold ${
-                              r.status === 'closed'
-                                ? 'text-slate-500'
-                                : 'text-emerald-700 dark:text-emerald-400'
-                            }`}
-                          >
-                            {r.status === 'closed' ? 'مغلق' : 'مفتوح'}
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 mt-0.5">
-                          <span className="truncate font-mono-num">
-                            {r.customer_email || r.customer_phone || r.room_code}
-                          </span>
-                          {typeof r.messageCount === 'number' && (
-                            <span className="font-mono-num font-bold">{r.messageCount}</span>
-                          )}
-                        </div>
-                        {r.lastMessage && (
-                          <p className="text-xs text-slate-500 truncate mt-1">
-                            {r.lastMessage.sender_type === 'staff' ? '↪ ' : ''}
-                            {r.lastMessage.message_text}
-                          </p>
-                        )}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="md:col-span-8 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden max-h-[520px]">
-                    <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 flex-wrap">
-                      <div>
-                        <div className="font-bold text-sm">
-                          {activeRoom?.customer_name || 'اختر محادثة لعرض الرسائل'}
-                        </div>
-                        {activeRoom && (
-                          <div className="text-[11px] text-slate-500 font-mono-num">
-                            {activeRoom.room_code}
-                            {activeRoom.customer_phone ? ` · ${activeRoom.customer_phone}` : ''}
-                            {activeRoom.customer_email ? ` · ${activeRoom.customer_email}` : ''}
-                          </div>
-                        )}
-                      </div>
-
-                      {activeRoom && (
-                        <button
-                          type="button"
-                          onClick={() => handleToggleRoomStatus(activeRoom)}
-                          className="px-3 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold hover:border-[#0099E5] cursor-pointer"
-                        >
-                          {activeRoom.status === 'closed' ? 'إعادة فتح المحادثة' : 'إغلاق المحادثة'}
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="flex-1 overflow-y-auto p-4 space-y-3 bg-slate-50 dark:bg-slate-950">
-                      {roomMessages.map((msg) => {
-                        const isStaff = msg.sender_type === 'staff';
-                        return (
-                          <div
-                            key={msg.id}
-                            className={`flex flex-col ${isStaff ? 'items-end' : 'items-start'}`}
-                          >
-                            <span className="text-[10px] font-semibold text-slate-400 mb-0.5 px-1">
-                              {msg.sender_name}
-                            </span>
-                            <div
-                              className={`max-w-[80%] rounded-2xl px-3.5 py-2 text-xs sm:text-sm ${
-                                isStaff
-                                  ? 'bg-[#162A45] text-white'
-                                  : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-white'
-                              }`}
-                            >
-                              {msg.message_text}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    <form
-                      onSubmit={handleSendStaffReply}
-                      className="p-3 border-t border-slate-200 dark:border-slate-800 flex items-center gap-2"
-                    >
-                      <input
-                        type="text"
-                        value={staffReply}
-                        onChange={(e) => setStaffReply(e.target.value)}
-                        placeholder="اكتب رد فريق الدعم..."
-                        className="flex-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm"
-                      />
-                      <button
-                        type="submit"
-                        disabled={sendingReply || !staffReply.trim() || !selectedRoomCode}
-                        className="px-4 py-2.5 rounded-xl bg-[#0099E5] hover:bg-[#162A45] text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                      >
-                        <Send className="w-4 h-4" />
-                        <span>إرسال</span>
-                      </button>
-                    </form>
-                  </div>
-                </div>
-              )}
-            </div>
+          {/* SECTION 7A: PAYMENTS & TRANSACTIONS (COMPLETELY SEPARATED) */}
+          {tab === 'payments' && canPayments && (
+            <PaymentsManager
+              onRefreshPaymentMethods={onRefreshPaymentMethods}
+              onRefreshOverview={loadOverview}
+              onAuthError={handleApiAuthOrError}
+            />
           )}
+
+          {/* SECTION 7B: MESSAGES & INBOX (COMPLETELY SEPARATED) */}
+          {tab === 'messages' && canChat && (
+            <MessagesInbox
+              staffDisplayName={user?.name}
+              initialRoomCode={initialMessageRoomCode}
+              onRefreshOverview={loadOverview}
+              onAuthError={handleApiAuthOrError}
+            />
+          )}
+
+          {/* SECTION 8: SEPARATED CATEGORIES */}
+          {tab === 'categories' && (canProducts || canSettings) && (
+            <CategoriesManager
+              lang={lang}
+              onConfigChanged={handleConfigRefresh}
+            />
+          )}
+
+          {/* SECTION 9: SEPARATED BRANDS */}
+          {tab === 'brands' && (canProducts || canSettings) && (
+            <BrandsManager
+              lang={lang}
+              onConfigChanged={handleConfigRefresh}
+            />
+          )}
+
+          {/* SECTION 10: PAGES & VISUAL BUILDER */}
+          {tab === 'pages' && canSettings && (
+            <VisualPageBuilder lang={lang} onConfigChanged={handleConfigRefresh} />
+          )}
+
+          {/* SECTION 11: NAVIGATION & HOMEPAGE SECTIONS */}
+          {tab === 'navigation' && canSettings && (
+            <NavigationSectionsManager lang={lang} onConfigChanged={handleConfigRefresh} />
+          )}
+
+          {/* SECTION 12: SITE IDENTITY & SETTINGS */}
+          {tab === 'site_settings' && canSettings && (
+            <SiteSettingsManager lang={lang} onConfigChanged={handleConfigRefresh} />
+          )}
+          </ErrorBoundary>
         </main>
       </div>
 
@@ -3489,7 +2961,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     onChange={(e) => setEditCategory(e.target.value as ProductCategory)}
                     className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-sm"
                   >
-                    {CATEGORIES.map((c) => (
+                    {categoryOptions.map((c) => (
                       <option key={c.id} value={c.id}>
                         {c.labelAr}
                       </option>
