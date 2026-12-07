@@ -86,7 +86,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       });
       setAuthToken(res.token);
       onAuthSuccess(res.user, res.token);
-      onClose();
+      if (res.user.role === 'customer' && onOpenPortal) {
+        onOpenPortal();
+      } else {
+        onClose();
+      }
     } catch (err: any) {
       setErrorMsg(err.message || (lang === 'ar' ? 'بيانات الدخول غير صحيحة' : 'Invalid credentials'));
     } finally {
@@ -106,7 +110,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       });
       setAuthToken(res.token);
       onAuthSuccess(res.user, res.token);
-      onClose();
+      if (res.user.role === 'customer' && onOpenPortal) {
+        onOpenPortal();
+      } else {
+        onClose();
+      }
     } catch (err: any) {
       setErrorMsg(err.message || (lang === 'ar' ? 'تعذر إنشاء الحساب' : 'Registration failed'));
     } finally {

@@ -1500,15 +1500,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
 
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-                <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-1">
-                  <div className="text-xs font-bold text-slate-500">إجمالي المنتجات</div>
-                  <div className="text-2xl font-extrabold font-mono-num text-slate-900 dark:text-white">
-                    {overviewSummary.totalProducts || products.length}
+                {canProducts && (
+                  <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-1">
+                    <div className="text-xs font-bold text-slate-500">إجمالي المنتجات</div>
+                    <div className="text-2xl font-extrabold font-mono-num text-slate-900 dark:text-white">
+                      {overviewSummary.totalProducts || products.length}
+                    </div>
+                    <div className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 font-mono-num">
+                      {overviewSummary.outOfStockCount} غير متوفر
+                    </div>
                   </div>
-                  <div className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 font-mono-num">
-                    {overviewSummary.outOfStockCount} غير متوفر
-                  </div>
-                </div>
+                )}
 
                 {canOrders && (
                   <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-1">
@@ -1542,6 +1544,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
                     <div className="text-[11px] font-semibold text-slate-500">
                       بانتظار المتابعة
+                    </div>
+                  </div>
+                )}
+
+                {hasPermission(user, 'manage_settings') && (
+                  <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-1">
+                    <div className="text-xs font-bold text-slate-500">صلاحيات الإدارة والنظام</div>
+                    <div className="text-sm font-extrabold text-[#162A45] dark:text-sky-300 pt-1">
+                      وصول إداري كامل
+                    </div>
+                    <div className="text-[11px] font-semibold text-slate-500">
+                      إدارة الموظفين، الدفع، والإعدادات مفعّلة
                     </div>
                   </div>
                 )}

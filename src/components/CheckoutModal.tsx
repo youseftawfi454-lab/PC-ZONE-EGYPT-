@@ -14,6 +14,7 @@ import {
 import { EGYPT_CITIES, TEXT, type Lang } from '../i18n/translations.ts';
 import {
   apiFetch,
+  setAuthToken,
   type ApiUser,
   type OrderRecord,
   type PaymentConfig,
@@ -37,6 +38,8 @@ interface CheckoutModalProps {
   paymentMethods?: PaymentMethodRecord[];
   onClose: () => void;
   onOrderSuccess: (order: OrderRecord) => void;
+  onAuthSuccess?: (user: ApiUser, token?: string) => void;
+  onOpenAccount?: () => void;
 }
 
 const FALLBACK_PAYMENT_METHODS: PaymentMethodRecord[] = [
@@ -112,11 +115,15 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   paymentMethods,
   onClose,
   onOrderSuccess,
+  onAuthSuccess,
+  onOpenAccount,
 }) => {
   const t = TEXT[lang];
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
+  const [createAccount, setCreateAccount] = useState(false);
+  const [accountPassword, setAccountPassword] = useState('');
   const [city, setCity] = useState('Cairo');
   const [address, setAddress] = useState('');
   const [notes, setNotes] = useState('');
@@ -132,6 +139,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [copiedKey, setCopiedKey] = useState('');
   const [confirmedOrder, setConfirmedOrder] = useState<OrderRecord | null>(null);
+  const [accountCreatedInCheckout, setAccountCreatedInCheckout] = useState(false);
 
   const activeMethods = useMemo(() => {
     const source = paymentMethods && paymentMethods.length > 0 ? paymentMethods : FALLBACK_PAYMENT_METHODS;
@@ -253,8 +261,52 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       return;
     }
 
+    if (!user && createAccount) {
+      const cleanEmail = customerEmail.trim();
+      if (!cleanEmail || !cleanEmail.includes('@') || cleanEmail.length < 5) {
+        setErrorMsg(
+          lang === 'ar'
+            ? 'يرجى إدخال بريد إلكتروني صحيح لإنشاء الحساب.'
+            : 'Please enter a valid email address to create your account.'
+        );
+        return;
+      }
+      if (accountPassword.length < 6) {
+        setErrorMsg(
+          lang === 'ar'
+            ? 'كلمة المرور يجب أن تكون 6 أحرف على الأقل.'
+            : 'Password must be at least 6 characters.'
+        );
+        return;
+      }
+    }
+
     setSubmitting(true);
     try {
+      let createdNewAccount = false;
+      if (!user && createAccount) {
+        let guestRoomCode = '';
+        try {
+          guestRoomCode = window.localStorage.getItem('betar_chat_room_code') || '';
+        } catch {
+          // ignore
+        }
+        const regRes = await apiFetch<{ token: string; user: ApiUser }>('/api/auth/register', {
+          method: 'POST',
+          body: JSON.stringify({
+            name: customerName,
+            phone: customerPhone,
+            email: customerEmail,
+            password: accountPassword,
+            defaultAddress: [city, address].filter(Boolean).join(' — '),
+            guestRoomCode,
+          }),
+        });
+        setAuthToken(regRes.token);
+        onAuthSuccess?.(regRes.user, regRes.token);
+        createdNewAccount = true;
+      }
+
       const res = await apiFetch<{ order: OrderRecord }>('/api/orders', {
         method: 'POST',
         body: JSON.stringify({
@@ -281,6 +333,9 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         }),
       });
 
+      setAccountCreatedInCheckout(createdNewAccount);
+      setCreateAccount(false);
+      setAccountPassword('');
       setConfirmedOrder(res.order);
       onOrderSuccess(res.order);
     } catch (err: any) {
@@ -296,6 +351,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
   const handleCloseModal = () => {
     setConfirmedOrder(null);
+    setAccountCreatedInCheckout(false);
     setErrorMsg('');
     onClose();
   };
@@ -372,13 +428,29 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={handleCloseModal}
-              className="w-full py-3 rounded-xl bg-[#0f3860] hover:bg-[#1d8cd8] text-white font-bold text-sm cursor-pointer"
-            >
-              {lang === 'ar' ? 'العودة للمتجر' : 'Back to Store'}
-            </button>
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              {(user || accountCreatedInCheckout) && onOpenAccount && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleCloseModal();
+                    onOpenAccount();
+                  }}
+                  className="flex-1 py-3 rounded-xl bg-[#0099E5] hover:bg-[#162A45] text-white font-bold text-sm cursor-pointer transition-colors"
+                >
+                  {lang === 'ar'
+                    ? 'دخول لوحة حسابي (طلباتي وفواتيري)'
+                    : 'Open My Account (Orders & Invoices)'}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleCloseModal}
+                className="flex-1 py-3 rounded-xl bg-[#0f3860] hover:bg-[#1d8cd8] text-white font-bold text-sm cursor-pointer"
+              >
+                {lang === 'ar' ? 'العودة للمتجر' : 'Back to Store'}
+              </button>
+            </div>
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-5">
@@ -422,10 +494,17 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
-                  {lang === 'ar' ? 'البريد الإلكتروني (اختياري)' : 'Email (optional)'}
+                  {lang === 'ar'
+                    ? createAccount && !user
+                      ? 'البريد الإلكتروني *'
+                      : 'البريد الإلكتروني (اختياري)'
+                    : createAccount && !user
+                      ? 'Email *'
+                      : 'Email (optional)'}
                 </label>
                 <input
                   type="email"
+                  required={createAccount && !user}
                   value={customerEmail}
                   onChange={(e) => setCustomerEmail(e.target.value)}
                   className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#1d8cd8]"
@@ -462,6 +541,41 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
                   className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2.5 text-sm focus:outline-none focus:border-[#1d8cd8]"
                 />
               </div>
+
+              {!user && (
+                <div className="sm:col-span-2 rounded-2xl border border-sky-200/80 dark:border-sky-800/70 bg-sky-50/50 dark:bg-sky-950/30 p-3.5 space-y-2.5">
+                  <label className="inline-flex items-center gap-2 text-xs font-extrabold text-slate-900 dark:text-white cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={createAccount}
+                      onChange={(e) => setCreateAccount(e.target.checked)}
+                      className="w-4 h-4 accent-[#0099E5]"
+                    />
+                    <span>
+                      {lang === 'ar'
+                        ? 'إنشاء حساب عميل أثناء الشراء لمتابعة طلباتي وفواتيري ومدفوعاتي'
+                        : 'Create a customer account during checkout to track orders, invoices & payments'}
+                    </span>
+                  </label>
+
+                  {createAccount && (
+                    <div>
+                      <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">
+                        {lang === 'ar' ? 'كلمة المرور للحساب الجديد (6 أحرف فأكثر) *' : 'Account Password (min 6 chars) *'}
+                      </label>
+                      <input
+                        type="password"
+                        required
+                        minLength={6}
+                        value={accountPassword}
+                        onChange={(e) => setAccountPassword(e.target.value)}
+                        placeholder="••••••"
+                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-sm focus:outline-none focus:border-[#1d8cd8]"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Dynamic Payment Methods */}

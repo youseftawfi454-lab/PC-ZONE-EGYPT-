@@ -467,7 +467,12 @@ export default function App() {
             />
           </>
         ) : route.view === 'product' ? (
-          <>
+          <ErrorBoundary
+            lang={lang}
+            titleAr="تعذر تحميل صفحة المنتج"
+            titleEn="Unable to load product page"
+            onBackToStore={navigateToStore}
+          >
             <ProductDetailPage
               product={routeProduct}
               allProducts={products}
@@ -500,9 +505,13 @@ export default function App() {
               onOpenWishlist={() => setListModalMode('wishlist')}
               onOpenPCBuilder={() => setPcBuilderOpen(true)}
             />
-          </>
+          </ErrorBoundary>
         ) : (
-          <>
+          <ErrorBoundary
+            lang={lang}
+            titleAr="تعذر تحميل واجهة المتجر"
+            titleEn="Unable to load storefront"
+          >
             {showHero && (
               <HeroSection
                 lang={lang}
@@ -553,7 +562,7 @@ export default function App() {
               onOpenWishlist={() => setListModalMode('wishlist')}
               onOpenPCBuilder={() => setPcBuilderOpen(true)}
             />
-          </>
+          </ErrorBoundary>
         )}
       </main>
 
@@ -585,6 +594,11 @@ export default function App() {
           setCart([]);
           setCouponCode('');
         }}
+        onAuthSuccess={(u, token) => {
+          if (token) setAuthToken(token);
+          setUser(u);
+        }}
+        onOpenAccount={navigateToAccount}
       />
 
       <AuthModal
