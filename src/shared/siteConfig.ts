@@ -317,20 +317,38 @@ export function normalizePageSlug(raw: string): string {
 }
 
 export function productMatchesDynamicCategory(product: Product, category: CategoryRecord): boolean {
+  const prodCat = (product.category || '').toLowerCase();
+  const catSlug = (category.slug || '').toLowerCase();
   const targetCat = String(category.filter_category || category.slug || '').trim().toLowerCase();
+
+  // If the product category matches the category slug directly (e.g. cpus == cpus, vga == vga, laptops == laptops):
+  if (prodCat === catSlug) {
+    return true;
+  }
+
   const keywords = String(category.filter_keywords || '')
     .split(/[,|]+/)
     .map((k) => k.trim().toLowerCase())
     .filter(Boolean);
 
-  if (keywords.length > 0) {
-    const catOk = !targetCat || targetCat === 'all' || product.category.toLowerCase() === targetCat;
-    if (!catOk) return false;
-    const hay = `${product.name_en} ${product.name_ar} ${product.specs_en} ${product.specs_ar} ${product.brand} ${product.model_tag} ${product.sku} ${product.cpu || ''} ${product.gpu || ''}`.toLowerCase();
-    return keywords.some((kw) => hay.includes(kw));
+  if (keywords.length === 0) {
+    return prodCat === targetCat || (targetCat === 'all');
   }
 
-  return product.category.toLowerCase() === targetCat || product.category.toLowerCase() === category.slug.toLowerCase();
+  // Cross-compatibility for components: cpus/vga products vs hardware category
+  const isCompatibleCat =
+    !targetCat ||
+    targetCat === 'all' ||
+    prodCat === targetCat ||
+    prodCat === catSlug ||
+    (targetCat === 'hardware' && (prodCat === 'cpus' || prodCat === 'vga' || prodCat === 'hardware')) ||
+    (catSlug === 'cpus' && (prodCat === 'cpus' || prodCat === 'hardware')) ||
+    (catSlug === 'vga' && (prodCat === 'vga' || prodCat === 'hardware'));
+
+  if (!isCompatibleCat) return false;
+
+  const hay = `${product.name_en} ${product.name_ar} ${product.specs_en} ${product.specs_ar} ${product.brand} ${product.model_tag} ${product.sku} ${product.cpu || ''} ${product.gpu || ''}`.toLowerCase();
+  return keywords.some((kw) => hay.includes(kw));
 }
 
 export function applyActivityPreset(
@@ -493,21 +511,36 @@ export function isPcBuilderComponentProduct(p: Product, slotKey: BuilderSlotKey)
   if (slotKey === 'monitor') {
     return cat === 'monitors';
   }
-
-  if (cat !== 'hardware' && cat !== 'vga') {
-    return false;
-  }
-
-  switch (slotKey) {
-    case 'cpu':
-      return (
+  if (slotKey === 'cpu') {
+    return (
+      cat === 'cpus' ||
+      (cat === 'hardware' &&
         (text.includes('processor') || text.includes('cpu') || text.includes('معالج') || text.includes('بروسيسور') ||
           text.includes('core i') || text.includes('ryzen')) &&
         !text.includes('motherboard') &&
         !text.includes('ماذربورد') &&
         !text.includes('لوحة أم') &&
-        !text.includes('laptop')
-      );
+        !text.includes('laptop'))
+    );
+  }
+  if (slotKey === 'gpu') {
+    return (
+      cat === 'vga' ||
+      (cat === 'hardware' &&
+        (text.includes('graphics card') ||
+          text.includes('كارت شاشة') ||
+          text.includes('rtx ') ||
+          text.includes('gtx ') ||
+          text.includes('radeon rx') ||
+          text.includes('geforce')))
+    );
+  }
+
+  if (cat !== 'hardware') {
+    return false;
+  }
+
+  switch (slotKey) {
     case 'motherboard':
       return (
         text.includes('motherboard') ||
@@ -522,16 +555,6 @@ export function isPcBuilderComponentProduct(p: Product, slotKey: BuilderSlotKey)
         /\b(ddr3|ddr4|ddr5)\b/.test(text) &&
         !text.includes('motherboard') &&
         !text.includes('ماذربورد')
-      );
-    case 'gpu':
-      return (
-        cat === 'vga' ||
-        text.includes('graphics card') ||
-        text.includes('كارت شاشة') ||
-        text.includes('rtx ') ||
-        text.includes('gtx ') ||
-        text.includes('radeon rx') ||
-        text.includes('geforce')
       );
     case 'storage':
       return (
@@ -631,6 +654,52 @@ export interface PcBuilderReadyPreset {
   platform: 'Intel' | 'AMD';
   memory: 'DDR4' | 'DDR5';
   slotSkus: Partial<Record<BuilderSlotKey, string>>;
+}
+
+export type PlacementMode = 'end' | 'start' | 'after';
+
+export function computePlacedProductOrder(
+  existing: Array<number | { id: number; sort_order?: number }>,
+  newId: number | PlacementMode,
+  modeOrAnchor?: PlacementMode | number,
+  anchorId?: number
+): any {
+  if (typeof newId === 'number' && (modeOrAnchor === 'end' || modeOrAnchor === 'start' || modeOrAnchor === 'after')) {
+    const existingIds = existing.map((item) => (typeof item === 'number' ? item : item.id));
+    const list = existingIds.filter((id) => id !== newId);
+    const mode = modeOrAnchor as PlacementMode;
+    if (mode === 'start') return [newId, ...list];
+    if (mode === 'after' && anchorId !== undefined) {
+      const idx = list.indexOf(anchorId);
+      if (idx !== -1) {
+        const copy = [...list];
+        copy.splice(idx + 1, 0, newId);
+        return copy;
+      }
+    }
+    return [...list, newId];
+  }
+
+  const existingProducts = existing as Array<{ id: number; sort_order?: number }>;
+  const mode = (newId as PlacementMode) || 'end';
+  const anchorProductId = modeOrAnchor as number;
+
+  if (existingProducts.length === 0) return 1;
+  const sorted = [...existingProducts].sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+  if (mode === 'start') {
+    const minOrder = sorted[0].sort_order ?? 0;
+    return minOrder - 1;
+  }
+  if (mode === 'after' && anchorProductId) {
+    const idx = sorted.findIndex((p) => p.id === anchorProductId);
+    if (idx !== -1) {
+      const currentOrder = sorted[idx].sort_order ?? idx;
+      const nextOrder = idx + 1 < sorted.length ? (sorted[idx + 1].sort_order ?? currentOrder + 2) : currentOrder + 2;
+      return Math.round((currentOrder + nextOrder) / 2);
+    }
+  }
+  const maxOrder = Math.max(...sorted.map((p) => p.sort_order ?? 0), 0);
+  return maxOrder + 1;
 }
 
 export const READY_PC_BUILDER_PRESETS: PcBuilderReadyPreset[] = [

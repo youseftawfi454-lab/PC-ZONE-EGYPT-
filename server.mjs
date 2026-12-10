@@ -100,6 +100,8 @@ var SCHEMA_STATEMENTS = [
     gaming_score INTEGER NOT NULL DEFAULT 0,
     productivity_score INTEGER NOT NULL DEFAULT 0,
     performance_tier TEXT NOT NULL DEFAULT 'Mid-Range',
+    spec_rows TEXT NOT NULL DEFAULT '[]',
+    sort_order INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
   )`,
   `ALTER TABLE products ADD COLUMN IF NOT EXISTS cpu TEXT NOT NULL DEFAULT ''`,
@@ -111,6 +113,8 @@ var SCHEMA_STATEMENTS = [
   `ALTER TABLE products ADD COLUMN IF NOT EXISTS gaming_score INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE products ADD COLUMN IF NOT EXISTS productivity_score INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE products ADD COLUMN IF NOT EXISTS performance_tier TEXT NOT NULL DEFAULT 'Mid-Range'`,
+  `ALTER TABLE products ADD COLUMN IF NOT EXISTS spec_rows TEXT NOT NULL DEFAULT '[]'`,
+  `ALTER TABLE products ADD COLUMN IF NOT EXISTS sort_order INTEGER NOT NULL DEFAULT 0`,
   `CREATE TABLE IF NOT EXISTS orders (
     id SERIAL PRIMARY KEY,
     order_code TEXT NOT NULL UNIQUE,
@@ -151,9 +155,13 @@ var SCHEMA_STATEMENTS = [
     customer_name TEXT NOT NULL,
     customer_phone TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'open',
+    customer_is_online BOOLEAN NOT NULL DEFAULT false,
+    customer_last_seen_at TIMESTAMP DEFAULT NULL,
     last_message_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
   )`,
+  `ALTER TABLE chat_rooms ADD COLUMN IF NOT EXISTS customer_is_online BOOLEAN NOT NULL DEFAULT false`,
+  `ALTER TABLE chat_rooms ADD COLUMN IF NOT EXISTS customer_last_seen_at TIMESTAMP DEFAULT NULL`,
   `CREATE TABLE IF NOT EXISTS chat_messages (
     id SERIAL PRIMARY KEY,
     room_id INTEGER NOT NULL REFERENCES chat_rooms(id) ON DELETE CASCADE,
@@ -259,6 +267,15 @@ var SCHEMA_STATEMENTS = [
     body_en TEXT NOT NULL DEFAULT '',
     link_url TEXT NOT NULL DEFAULT '/',
     is_read BOOLEAN NOT NULL DEFAULT false,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS product_reviews (
+    id SERIAL PRIMARY KEY,
+    product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    reviewer_name TEXT NOT NULL,
+    rating INTEGER NOT NULL CHECK (rating >= 1 AND rating <= 5),
+    comment TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
   )`
 ];
@@ -380,7 +397,8 @@ function extractSpecsFromText(text) {
   };
 }
 function estimateHardwareBenchmark(input) {
-  const combinedText = `${input.name_en || ""} ${input.specs_en || ""}`.trim();
+  const plainSpecsEn = String(input.specs_en || "").replace(/<[^>]+>/g, " ");
+  const combinedText = `${input.name_en || ""} ${plainSpecsEn}`.trim();
   const parsed = extractSpecsFromText(combinedText);
   const cpu = (input.cpu || parsed.cpu || "").trim();
   const gpu = (input.gpu || parsed.gpu || "").trim();
@@ -626,6 +644,42 @@ function normalizePageSlug(raw) {
   const cleaned = String(raw || "").trim().toLowerCase().replace(/^https?:\/\/[^/]+/, "").replace(/^\/?page\//, "").replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
   return cleaned || "custom-page";
 }
+function computePlacedProductOrder(existing, newId, modeOrAnchor, anchorId) {
+  if (typeof newId === "number" && (modeOrAnchor === "end" || modeOrAnchor === "start" || modeOrAnchor === "after")) {
+    const existingIds = existing.map((item) => typeof item === "number" ? item : item.id);
+    const list = existingIds.filter((id) => id !== newId);
+    const mode2 = modeOrAnchor;
+    if (mode2 === "start") return [newId, ...list];
+    if (mode2 === "after" && anchorId !== void 0) {
+      const idx = list.indexOf(anchorId);
+      if (idx !== -1) {
+        const copy = [...list];
+        copy.splice(idx + 1, 0, newId);
+        return copy;
+      }
+    }
+    return [...list, newId];
+  }
+  const existingProducts = existing;
+  const mode = newId || "end";
+  const anchorProductId = modeOrAnchor;
+  if (existingProducts.length === 0) return 1;
+  const sorted = [...existingProducts].sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
+  if (mode === "start") {
+    const minOrder = sorted[0].sort_order ?? 0;
+    return minOrder - 1;
+  }
+  if (mode === "after" && anchorProductId) {
+    const idx = sorted.findIndex((p) => p.id === anchorProductId);
+    if (idx !== -1) {
+      const currentOrder = sorted[idx].sort_order ?? idx;
+      const nextOrder = idx + 1 < sorted.length ? sorted[idx + 1].sort_order ?? currentOrder + 2 : currentOrder + 2;
+      return Math.round((currentOrder + nextOrder) / 2);
+    }
+  }
+  const maxOrder = Math.max(...sorted.map((p) => p.sort_order ?? 0), 0);
+  return maxOrder + 1;
+}
 
 // src/server/seed.ts
 var SEED_PRODUCTS = [
@@ -648,7 +702,15 @@ var SEED_PRODUCTS = [
     gpu: "NVIDIA RTX 5050 8GB",
     ram_gb: 16,
     storage_gb: 512,
-    refresh_hz: 144
+    refresh_hz: 144,
+    spec_rows: [
+      { id: "loq-1", label_ar: "\u0627\u0644\u0633\u0644\u0633\u0644\u0629", label_en: "Series", value_ar: "Lenovo LOQ Essential 15 (\u0627\u0644\u062C\u064A\u0644 13)", value_en: "Lenovo LOQ Essential 15 (13th Gen)" },
+      { id: "loq-2", label_ar: "\u0627\u0644\u0645\u0639\u0627\u0644\u062C", label_en: "Processor", value_ar: "Intel\xAE Core\u2122 i7-13650HX (14 \u0646\u0648\u0627\u0629 / 20 \u0645\u0633\u0627\u0631)", value_en: "Intel\xAE Core\u2122 i7-13650HX (14 Cores / 20 Threads)" },
+      { id: "loq-3", label_ar: "\u0627\u0644\u0630\u0627\u0643\u0631\u0629 \u0627\u0644\u0639\u0634\u0648\u0627\u0626\u064A\u0629", label_en: "Memory", value_ar: "16GB DDR5-4800 MT/s", value_en: "16GB DDR5-4800 MT/s" },
+      { id: "loq-4", label_ar: "\u0643\u0627\u0631\u062A \u0627\u0644\u0634\u0627\u0634\u0629", label_en: "Graphics", value_ar: "NVIDIA\xAE GeForce RTX\u2122 5050 8GB GDDR6", value_en: "NVIDIA\xAE GeForce RTX\u2122 5050 8GB GDDR6" },
+      { id: "loq-5", label_ar: "\u0627\u0644\u0634\u0627\u0634\u0629", label_en: "Display", value_ar: "15.6 \u0628\u0648\u0635\u0629 FHD IPS \u0628\u0645\u0639\u062F\u0644 \u062A\u062D\u062F\u064A\u062B 144Hz", value_en: '15.6" FHD IPS 144Hz Anti-Glare' },
+      { id: "loq-6", label_ar: "\u0627\u0644\u062A\u062E\u0632\u064A\u0646", label_en: "Storage", value_ar: "512GB M.2 PCIe Gen4 NVMe SSD", value_en: "512GB M.2 PCIe Gen4 NVMe SSD" }
+    ]
   },
   {
     sku: "BS-ROG-G16-5070TI",
@@ -929,7 +991,7 @@ var SEED_PRODUCTS = [
     name_ar: "\u0645\u0639\u0627\u0644\u062C Intel Core i5-14400F \u0644\u0644\u062F\u064A\u0633\u0643\u062A\u0648\u0628 LGA1700 (\u064A\u062F\u0639\u0645 DDR5 \u0648 DDR4)",
     specs_en: "Intel Core i5-14400F \xB7 10 Cores / 16 Threads \xB7 LGA1700 \xB7 DDR5 / DDR4 Support",
     specs_ar: "\u0645\u0639\u0627\u0644\u062C \u0627\u0646\u062A\u0644 \u0627\u0644\u062C\u064A\u0644 14 \xB7 10 \u0623\u0646\u0648\u064A\u0629 \xB7 \u0633\u0648\u0643\u064A\u062A LGA1700 \xB7 \u064A\u062F\u0639\u0645 \u0631\u0627\u0645 DDR5 \u0648 DDR4",
-    category: "hardware",
+    category: "cpus",
     brand: "Intel",
     condition: "New",
     model_tag: "14400F",
@@ -942,7 +1004,20 @@ var SEED_PRODUCTS = [
     gpu: "",
     ram_gb: 0,
     storage_gb: 0,
-    refresh_hz: 0
+    refresh_hz: 0,
+    spec_rows: [
+      { id: "i5-1", label_ar: "\u0627\u0644\u0633\u0644\u0633\u0644\u0629", label_en: "Series", value_ar: "\u0645\u0639\u0627\u0644\u062C\u0627\u062A Intel\xAE Core\u2122 i5 (\u0627\u0644\u062C\u064A\u0644 14)", value_en: "Intel\xAE Core\u2122 i5 Processors (14th Gen)" },
+      { id: "i5-2", label_ar: "\u0631\u0642\u0645 \u0627\u0644\u0645\u0639\u0627\u0644\u062C", label_en: "Processor Number", value_ar: "i5-14400F", value_en: "i5-14400F" },
+      { id: "i5-3", label_ar: "\u0633\u0648\u0643\u064A\u062A \u0627\u0644\u0645\u0639\u0627\u0644\u062C", label_en: "CPU Socket", value_ar: "FCLGA1700", value_en: "FCLGA1700" },
+      { id: "i5-4", label_ar: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0623\u0646\u0648\u064A\u0629", label_en: "Total Cores", value_ar: "10 \u0623\u0646\u0648\u064A\u0629 (6 \u0623\u062F\u0627\u0621 + 4 \u0643\u0641\u0627\u0621\u0629)", value_en: "10 (6P + 4E)" },
+      { id: "i5-5", label_ar: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0645\u0633\u0627\u0631\u0627\u062A", label_en: "Total Threads", value_ar: "16 \u0645\u0633\u0627\u0631", value_en: "16" },
+      { id: "i5-6", label_ar: "\u0627\u0644\u0643\u0627\u0634", label_en: "Cache", value_ar: "20 MB Intel\xAE Smart Cache", value_en: "20 MB Intel\xAE Smart Cache" },
+      { id: "i5-7", label_ar: "\u0627\u0644\u062A\u0631\u062F\u062F \u0627\u0644\u0623\u0633\u0627\u0633\u064A", label_en: "Base Clock", value_ar: "P-core: 2.5 GHz / E-core: 1.8 GHz", value_en: "P-core: 2.5 GHz / E-core: 1.8 GHz" },
+      { id: "i5-8", label_ar: "\u0623\u0642\u0635\u0649 \u062A\u0631\u062F\u062F \u062A\u0631\u0628\u0648", label_en: "Max Turbo Frequency", value_ar: "4.7 GHz", value_en: "4.7 GHz" },
+      { id: "i5-9", label_ar: "\u0627\u0633\u062A\u0647\u0644\u0627\u0643 \u0627\u0644\u0637\u0627\u0642\u0629 (TDP)", label_en: "TDP", value_ar: "65 W (\u0623\u0642\u0635\u0649 \u0637\u0627\u0642\u0629 \u062A\u0631\u0628\u0648 148 W)", value_en: "65 W (Max Turbo Power 148 W)" },
+      { id: "i5-10", label_ar: "\u0623\u0646\u0648\u0627\u0639 \u0627\u0644\u0630\u0627\u0643\u0631\u0629 \u0627\u0644\u0645\u062F\u0639\u0648\u0645\u0629", label_en: "Memory Types", value_ar: "\u062D\u062A\u0649 DDR5 4800 MT/s \u0623\u0648 DDR4 3200 MT/s", value_en: "Up to DDR5 4800 MT/s, Up to DDR4 3200 MT/s" },
+      { id: "i5-11", label_ar: "\u0625\u0635\u062F\u0627\u0631 PCI Express", label_en: "PCI Express Version", value_ar: "PCIe 5.0 \u0648 4.0", value_en: "PCIe 5.0 and 4.0" }
+    ]
   },
   {
     sku: "CPU-AMD-R5-5600",
@@ -950,7 +1025,7 @@ var SEED_PRODUCTS = [
     name_ar: "\u0645\u0639\u0627\u0644\u062C AMD Ryzen 5 5600 \u0644\u0644\u062F\u064A\u0633\u0643\u062A\u0648\u0628 \u0633\u0648\u0643\u064A\u062A AM4 DDR4",
     specs_en: "AMD Ryzen 5 5600 \xB7 6 Cores / 12 Threads \xB7 Up to 4.4GHz \xB7 AM4 DDR4",
     specs_ar: "\u0645\u0639\u0627\u0644\u062C \u0631\u0627\u064A\u0632\u0646 5 5600 \xB7 6 \u0623\u0646\u0648\u064A\u0629 / 12 \u0645\u0633\u0627\u0631 \xB7 \u0645\u0646\u0635\u0629 AM4 DDR4",
-    category: "hardware",
+    category: "cpus",
     brand: "AMD",
     condition: "New",
     model_tag: "R5-5600",
@@ -960,6 +1035,55 @@ var SEED_PRODUCTS = [
     image_url: "/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg",
     featured: false,
     cpu: "AMD Ryzen 5 5600",
+    gpu: "",
+    ram_gb: 0,
+    storage_gb: 0,
+    refresh_hz: 0
+  },
+  {
+    sku: "CPU-INTEL-14700",
+    name_en: "Intel Core i7-14700 Desktop Processor LGA1700",
+    name_ar: "\u0645\u0639\u0627\u0644\u062C Intel Core i7-14700 \u0644\u0644\u062F\u064A\u0633\u0643\u062A\u0648\u0628 LGA1700",
+    specs_en: "Intel Core i7-14700 \xB7 20 Cores \xB7 LGA1700 \xB7 PCIe 5.0 and 4.0",
+    specs_ar: "\u0645\u0639\u0627\u0644\u062C \u0627\u0646\u062A\u0644 i7-14700 \xB7 20 \u0623\u0646\u0648\u064A\u0629 \xB7 \u0633\u0648\u0643\u064A\u062A LGA1700",
+    category: "cpus",
+    brand: "Intel",
+    condition: "New",
+    model_tag: "i7-14700",
+    price_egp: 19500,
+    in_stock: true,
+    customizable: false,
+    image_url: "/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg",
+    featured: true,
+    cpu: "Intel Core i7-14700",
+    gpu: "Intel UHD Graphics 770",
+    ram_gb: 0,
+    storage_gb: 0,
+    refresh_hz: 0,
+    spec_rows: [
+      { id: "i7-1", label_ar: "\u0627\u0644\u0633\u0644\u0633\u0644\u0629 / \u0627\u0644\u062C\u064A\u0644", label_en: "Series", value_ar: "\u0627\u0644\u062C\u064A\u0644 \u0627\u0644\u0631\u0627\u0628\u0639 \u0639\u0634\u0631 (14th Gen)", value_en: "Intel\xAE Core\u2122 i7 Processors (14th Gen)" },
+      { id: "i7-2", label_ar: "\u0631\u0642\u0645 \u0627\u0644\u0645\u0639\u0627\u0644\u062C", label_en: "Processor Number", value_ar: "i7-14700", value_en: "i7-14700" },
+      { id: "i7-3", label_ar: "\u0645\u0642\u0628\u0633 \u0627\u0644\u0645\u0639\u0627\u0644\u062C", label_en: "CPU Socket", value_ar: "FCLGA1700", value_en: "FCLGA1700" },
+      { id: "i7-4", label_ar: "\u0625\u0635\u062F\u0627\u0631 PCI Express", label_en: "PCI Express Version", value_ar: "PCIe 5.0 \u0648 4.0", value_en: "PCIe 5.0 and 4.0" },
+      { id: "i7-5", label_ar: "\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0623\u0646\u0648\u064A\u0629", label_en: "Total Cores", value_ar: "20 \u0623\u0646\u0648\u064A\u0629", value_en: "20" }
+    ]
+  },
+  {
+    sku: "CPU-AMD-7800X3D",
+    name_en: "AMD Ryzen 7 7800X3D 8-Core Desktop Processor AM5",
+    name_ar: "\u0645\u0639\u0627\u0644\u062C AMD Ryzen 7 7800X3D \u0644\u0644\u062F\u064A\u0633\u0643\u062A\u0648\u0628 AM5",
+    specs_en: "AMD Ryzen 7 7800X3D \xB7 8 Cores / 16 Threads \xB7 AM5 \xB7 96MB Cache",
+    specs_ar: "\u0645\u0639\u0627\u0644\u062C \u0631\u0627\u064A\u0632\u0646 7 7800X3D \xB7 8 \u0623\u0646\u0648\u064A\u0629 \xB7 \u0633\u0648\u0643\u064A\u062A AM5 \xB7 \u0643\u0627\u0634 96 \u0645\u064A\u062C\u0627",
+    category: "cpus",
+    brand: "AMD",
+    condition: "New",
+    model_tag: "7800X3D",
+    price_egp: 22900,
+    in_stock: true,
+    customizable: false,
+    image_url: "/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg",
+    featured: true,
+    cpu: "AMD Ryzen 7 7800X3D",
     gpu: "",
     ram_gb: 0,
     storage_gb: 0,
@@ -1207,11 +1331,11 @@ async function runSeedDatabase() {
       });
       await pool.query(
         `INSERT INTO products (
-          sku, name_en, name_ar, specs_en, specs_ar, category, brand,
+          sku, name_en, name_ar, specs_en, specs_ar, spec_rows, category, brand,
           condition, model_tag, price_egp, in_stock, customizable, image_url, featured,
           cpu, gpu, ram_gb, storage_gb, refresh_hz, benchmark_score, gaming_score,
           productivity_score, performance_tier
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
         ON CONFLICT (sku) DO NOTHING`,
         [
           p.sku,
@@ -1219,6 +1343,7 @@ async function runSeedDatabase() {
           p.name_ar,
           p.specs_en,
           p.specs_ar,
+          JSON.stringify(p.spec_rows || []),
           p.category,
           p.brand,
           p.condition,
@@ -1241,6 +1366,15 @@ async function runSeedDatabase() {
       );
     }
   } else {
+    for (const p of SEED_PRODUCTS) {
+      const seedRows = p.spec_rows;
+      if (Array.isArray(seedRows) && seedRows.length > 0) {
+        await pool.query(
+          `UPDATE products SET spec_rows = $1 WHERE sku = $2 AND (spec_rows IS NULL OR spec_rows = '' OR spec_rows = '[]')`,
+          [JSON.stringify(seedRows), p.sku]
+        );
+      }
+    }
     const unbenchmarked = await pool.query(
       "SELECT id, sku, category, name_en, specs_en, cpu, gpu, ram_gb, storage_gb, refresh_hz FROM products WHERE benchmark_score IS NULL OR benchmark_score = 0"
     );
@@ -1509,7 +1643,7 @@ async function runSeedDatabase() {
                 id: "pr-1",
                 title_ar: "\u062A\u062C\u0645\u064A\u0639 \u0648\u0641\u062D\u0635 \u0642\u064A\u0627\u0633\u064A",
                 title_en: "Standard Build & Stress Test",
-                price_text: "\u0645\u062C\u0627\u0646\u0627\u064B \u0645\u0639 \u0627\u0644\u062A\u062C\u0645\u064A\u0639\u0629",
+                price_text: "\u0645\u0634\u0645\u0648\u0644 \u0645\u0639 \u0627\u0644\u062A\u062C\u0645\u064A\u0639\u0629",
                 features_ar: "\u062A\u0631\u062A\u064A\u0628 \u0643\u0627\u0628\u0644\u0627\u062A \u0627\u062D\u062A\u0631\u0627\u0641\u064A \xB7 \u062A\u062D\u062F\u064A\u062B BIOS \xB7 \u0627\u062E\u062A\u0628\u0627\u0631 \u062D\u0631\u0627\u0631\u0629 \u0648\u0623\u062F\u0627\u0621 24 \u0633\u0627\u0639\u0629",
                 features_en: "Cable management \xB7 BIOS update \xB7 24h stability stress test",
                 cta_label_ar: "\u0627\u0628\u0646\u064A \u062A\u062C\u0645\u064A\u0639\u062A\u0643",
@@ -1656,7 +1790,7 @@ async function runSeedDatabase() {
       );
       await pool.query(
         `INSERT INTO chat_messages (room_id, sender_type, sender_name, message_text)
-         VALUES ($1, 'staff', '\u0641\u0631\u064A\u0642 PC Zone Store', '\u0648\u0639\u0644\u064A\u0643\u0645 \u0627\u0644\u0633\u0644\u0627\u0645! \u0646\u0639\u0645 \u0645\u062A\u0648\u0641\u0631 \u062D\u0627\u0644\u064A\u0627\u064B \u0648\u0627\u0644\u062A\u0648\u0635\u064A\u0644 \u0644\u0644\u0642\u0627\u0647\u0631\u0629 \u062E\u0644\u0627\u0644 24 \u0633\u0627\u0639\u0629 \u0645\u062C\u0627\u0646\u0627\u064B \u0644\u0644\u0637\u0644\u0628\u0627\u062A \u0641\u0648\u0642 25,000 \u062C\u0646\u064A\u0647.')`,
+         VALUES ($1, 'staff', '\u0641\u0631\u064A\u0642 PC Zone Store', '\u0648\u0639\u0644\u064A\u0643\u0645 \u0627\u0644\u0633\u0644\u0627\u0645! \u0646\u0639\u0645 \u0645\u062A\u0648\u0641\u0631 \u062D\u0627\u0644\u064A\u0627\u064B \u0648\u0627\u0644\u062A\u0648\u0635\u064A\u0644 \u0644\u0644\u0642\u0627\u0647\u0631\u0629 \u062E\u0644\u0627\u0644 24 \u0633\u0627\u0639\u0629 \u0628\u062F\u0648\u0646 \u0631\u0633\u0648\u0645 \u0634\u062D\u0646 \u0625\u0636\u0627\u0641\u064A\u0629 \u0644\u0644\u0637\u0644\u0628\u0627\u062A \u0641\u0648\u0642 25,000 \u062C\u0646\u064A\u0647.')`,
         [roomId]
       );
     }
@@ -2126,6 +2260,141 @@ function validateCheckoutInput(input) {
   return { valid: true };
 }
 
+// src/shared/richText.ts
+var ALLOWED_TAGS = /* @__PURE__ */ new Set([
+  "p",
+  "br",
+  "div",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "strong",
+  "b",
+  "em",
+  "i",
+  "u",
+  "ul",
+  "ol",
+  "li",
+  "table",
+  "thead",
+  "tbody",
+  "tr",
+  "th",
+  "td",
+  "hr",
+  "blockquote",
+  "span"
+]);
+var VOID_TAGS = /* @__PURE__ */ new Set(["br", "hr"]);
+var DANGEROUS_WITH_BODY_RE = /<\s*(script|style|iframe|object|embed|svg|form|noscript|template)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi;
+var DANGEROUS_SINGLE_RE = /<\s*\/?\s*(script|style|iframe|object|embed|svg|form|input|textarea|select|button|meta|link|base|noscript|template)[^>]*>/gi;
+function decodeHtmlEntities(input) {
+  return input.replace(/&nbsp;/gi, " ").replace(/&amp;/gi, "&").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">").replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'");
+}
+function stripHtmlTags(input) {
+  if (typeof input !== "string") return "";
+  const withoutDangerous = input.replace(DANGEROUS_WITH_BODY_RE, " ").replace(DANGEROUS_SINGLE_RE, " ");
+  const withBreaks = withoutDangerous.replace(/<\s*br\s*\/?>/gi, "\n").replace(/<\/\s*(p|div|li|tr|h[1-6]|blockquote)\s*>/gi, "\n").replace(/<\/\s*(td|th)\s*>/gi, " | ").replace(/<[^>]+>/g, " ");
+  return decodeHtmlEntities(withBreaks).replace(/[ \t]+\n/g, "\n").replace(/\n[ \t]+/g, "\n").replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+}
+function normalizeTagAlias(tag) {
+  if (tag === "b") return "strong";
+  if (tag === "i") return "em";
+  return tag;
+}
+function extractSafeAttributes(attrString) {
+  if (!attrString) return "";
+  const parts = [];
+  const dirMatch = attrString.match(/\bdir\s*=\s*(?:"(rtl|ltr)"|'(rtl|ltr)'|(rtl|ltr))/i);
+  if (dirMatch) {
+    const dirVal = (dirMatch[1] || dirMatch[2] || dirMatch[3] || "").toLowerCase();
+    if (dirVal === "rtl" || dirVal === "ltr") {
+      parts.push(`dir="${dirVal}"`);
+    }
+  }
+  const colMatch = attrString.match(/\bcolspan\s*=\s*(?:"(\d+)"|'(\d+)'|(\d+))/i);
+  if (colMatch) {
+    const val = Math.max(1, Math.min(12, Number(colMatch[1] || colMatch[2] || colMatch[3])));
+    if (Number.isFinite(val)) parts.push(`colspan="${val}"`);
+  }
+  const rowMatch = attrString.match(/\browspan\s*=\s*(?:"(\d+)"|'(\d+)'|(\d+))/i);
+  if (rowMatch) {
+    const val = Math.max(1, Math.min(20, Number(rowMatch[1] || rowMatch[2] || rowMatch[3])));
+    if (Number.isFinite(val)) parts.push(`rowspan="${val}"`);
+  }
+  return parts.length > 0 ? ` ${parts.join(" ")}` : "";
+}
+function sanitizeRichHtml(input, maxLength = 25e3) {
+  if (typeof input !== "string") return "";
+  let cleaned = input.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "").replace(/\r\n/g, "\n").replace(/<!--[\s\S]*?-->/g, "").replace(/<!DOCTYPE[^>]*>/gi, "").replace(DANGEROUS_WITH_BODY_RE, "").replace(DANGEROUS_SINGLE_RE, "");
+  cleaned = cleaned.replace(/<\s*(\/?)\s*([a-zA-Z0-9]+)([^>]*)>/g, (_full, slash, rawTag, attrs) => {
+    const lowerTag = String(rawTag || "").toLowerCase();
+    if (!ALLOWED_TAGS.has(lowerTag)) {
+      return "";
+    }
+    const tag = normalizeTagAlias(lowerTag);
+    if (slash) {
+      return VOID_TAGS.has(tag) ? "" : `</${tag}>`;
+    }
+    if (VOID_TAGS.has(tag)) {
+      return `<${tag}>`;
+    }
+    const safeAttrs = extractSafeAttributes(String(attrs || ""));
+    return `<${tag}${safeAttrs}>`;
+  });
+  cleaned = cleaned.trim();
+  if (cleaned.length > maxLength) {
+    cleaned = cleaned.slice(0, maxLength);
+  }
+  return cleaned;
+}
+
+// src/shared/specSheet.ts
+function cleanSpecField(value, maxLength = 400) {
+  if (typeof value !== "string") return "";
+  return value.replace(/[\u0000-\u001F\u007F]/g, "").replace(/[<>]/g, "").replace(/\s+/g, " ").trim().slice(0, maxLength);
+}
+function sanitizeSpecRows(input, maxRows = 120) {
+  let rawArray = [];
+  if (Array.isArray(input)) {
+    rawArray = input;
+  } else if (typeof input === "string" && input.trim()) {
+    try {
+      const parsed = JSON.parse(input);
+      if (Array.isArray(parsed)) rawArray = parsed;
+    } catch {
+      return [];
+    }
+  } else {
+    return [];
+  }
+  const out = [];
+  for (let i = 0; i < rawArray.length && out.length < maxRows; i++) {
+    const item = rawArray[i];
+    if (!item || typeof item !== "object") continue;
+    const rawLabelAr = cleanSpecField(item.label_ar, 180);
+    const rawLabelEn = cleanSpecField(item.label_en, 180);
+    const rawValueAr = cleanSpecField(item.value_ar, 500);
+    const rawValueEn = cleanSpecField(item.value_en, 500);
+    const label_en = rawLabelEn || rawLabelAr;
+    const label_ar = rawLabelAr || rawLabelEn;
+    const value_en = rawValueEn || rawValueAr;
+    const value_ar = rawValueAr || rawValueEn;
+    if (!label_en && !label_ar && !value_en && !value_ar) continue;
+    const id = cleanSpecField(item.id, 64) || `spec-row-${i + 1}`;
+    out.push({
+      id,
+      label_ar,
+      label_en,
+      value_ar,
+      value_en
+    });
+  }
+  return out;
+}
+
 // src/server/push.ts
 import crypto2 from "node:crypto";
 function toBase64Url(buf) {
@@ -2287,6 +2556,13 @@ async function createAndDispatchNotification(input) {
 }
 
 // src/server/routes.ts
+function mapProductRow(row) {
+  if (!row || typeof row !== "object") return row;
+  return {
+    ...row,
+    spec_rows: sanitizeSpecRows(row.spec_rows)
+  };
+}
 var VALID_TIERS = /* @__PURE__ */ new Set(["Entry", "Mid-Range", "High-End", "Flagship"]);
 function clampBenchScore(val) {
   if (val === void 0 || val === null || val === "") return null;
@@ -2300,9 +2576,10 @@ var VALID_CATEGORIES = /* @__PURE__ */ new Set([
   "workstations",
   "all_in_one",
   "monitors",
+  "cpus",
+  "vga",
   "hardware",
-  "accessories",
-  "vga"
+  "accessories"
 ]);
 var VALID_ORDER_STATUSES = /* @__PURE__ */ new Set([
   "pending",
@@ -2470,6 +2747,78 @@ async function isCategoryAllowed(pool, categorySlug) {
     [clean]
   );
   return res.rows.length > 0;
+}
+async function persistGlobalProductOrder(pool, orderedRows) {
+  for (let idx = 0; idx < orderedRows.length; idx++) {
+    const targetSort = (idx + 1) * 10;
+    if (Number(orderedRows[idx].sort_order) !== targetSort) {
+      await pool.query("UPDATE products SET sort_order = $1 WHERE id = $2", [
+        targetSort,
+        orderedRows[idx].id
+      ]);
+    }
+  }
+}
+async function applyCategoryProductPlacement(pool, productId, category, placement = "end", afterProductId) {
+  const allRes = await pool.query(
+    "SELECT id, category, sort_order FROM products ORDER BY sort_order ASC, id ASC"
+  );
+  const allRows = allRes.rows.map((r) => ({
+    id: Number(r.id),
+    category: String(r.category || "").trim().toLowerCase(),
+    sort_order: Number(r.sort_order || 0)
+  }));
+  const normCat = category.trim().toLowerCase();
+  const withoutTarget = allRows.filter((r) => r.id !== productId);
+  const catIds = withoutTarget.filter((r) => r.category === normCat).map((r) => r.id);
+  const nextCatIds = computePlacedProductOrder(catIds, productId, placement, afterProductId ?? void 0);
+  const catPositions = [];
+  for (let i = 0; i < withoutTarget.length; i++) {
+    if (withoutTarget[i].category === normCat) {
+      catPositions.push(i);
+    }
+  }
+  let nextGlobalIds;
+  if (placement === "end") {
+    if (catPositions.length > 0) {
+      const lastCatIdx = catPositions[catPositions.length - 1];
+      const base = withoutTarget.map((r) => r.id);
+      base.splice(lastCatIdx + 1, 0, productId);
+      nextGlobalIds = base;
+    } else {
+      nextGlobalIds = [...withoutTarget.map((r) => r.id), productId];
+    }
+  } else if (placement === "start") {
+    if (catPositions.length > 0) {
+      const firstCatIdx = catPositions[0];
+      const base = withoutTarget.map((r) => r.id);
+      base.splice(firstCatIdx, 0, productId);
+      nextGlobalIds = base;
+    } else {
+      nextGlobalIds = [productId, ...withoutTarget.map((r) => r.id)];
+    }
+  } else {
+    const anchorTargetId = afterProductId && afterProductId !== productId && nextCatIds.includes(afterProductId) ? afterProductId : null;
+    const anchorGlobalIdx = anchorTargetId ? withoutTarget.findIndex((r) => r.id === anchorTargetId) : -1;
+    if (anchorGlobalIdx >= 0) {
+      const base = withoutTarget.map((r) => r.id);
+      base.splice(anchorGlobalIdx + 1, 0, productId);
+      nextGlobalIds = base;
+    } else if (catPositions.length > 0) {
+      const lastCatIdx = catPositions[catPositions.length - 1];
+      const base = withoutTarget.map((r) => r.id);
+      base.splice(lastCatIdx + 1, 0, productId);
+      nextGlobalIds = base;
+    } else {
+      nextGlobalIds = [...withoutTarget.map((r) => r.id), productId];
+    }
+  }
+  const sortMap = new Map(allRows.map((r) => [r.id, r.sort_order]));
+  const finalOrdered = nextGlobalIds.map((id) => ({
+    id,
+    sort_order: sortMap.get(id) ?? 0
+  }));
+  await persistGlobalProductOrder(pool, finalOrdered);
 }
 function createApiRouter() {
   const router = express.Router();
@@ -3371,8 +3720,9 @@ function createApiRouter() {
       const conditions = [];
       const params = [];
       if (category && category !== "all") {
+        const lowerCat = category.toLowerCase();
         const poolCatRes = await pool.query("SELECT slug, filter_category, filter_keywords FROM categories WHERE slug = $1 LIMIT 1", [
-          category.toLowerCase()
+          lowerCat
         ]);
         const dynamicCat = poolCatRes.rows[0];
         if (dynamicCat && dynamicCat.filter_keywords) {
@@ -3381,7 +3731,7 @@ function createApiRouter() {
           if (baseCat && baseCat !== "all") {
             params.push(baseCat);
             const catIdx = params.length;
-            params.push(dynamicCat.slug);
+            params.push(dynamicCat.slug.toLowerCase());
             const slugIdx = params.length;
             if (keywords.length > 0) {
               const kwConds = keywords.map((kw) => {
@@ -3389,13 +3739,16 @@ function createApiRouter() {
                 const i = params.length;
                 return `(name_en ILIKE $${i} OR name_ar ILIKE $${i} OR specs_en ILIKE $${i} OR specs_ar ILIKE $${i} OR gpu ILIKE $${i} OR cpu ILIKE $${i} OR model_tag ILIKE $${i})`;
               });
-              conditions.push(`(category = $${slugIdx} OR (category = $${catIdx} AND (${kwConds.join(" OR ")})))`);
+              const legacyHardwareCond = slugIdx && (dynamicCat.slug === "cpus" || dynamicCat.slug === "vga") ? ` OR (LOWER(category) = 'hardware' AND (${kwConds.join(" OR ")}))` : "";
+              conditions.push(
+                `(LOWER(category) = $${slugIdx} OR (LOWER(category) = $${catIdx} AND (${kwConds.join(" OR ")}))${legacyHardwareCond})`
+              );
             } else {
-              conditions.push(`(category = $${slugIdx} OR category = $${catIdx})`);
+              conditions.push(`(LOWER(category) = $${slugIdx} OR LOWER(category) = $${catIdx})`);
             }
           }
         } else {
-          params.push(category.toLowerCase());
+          params.push(lowerCat);
           conditions.push(`LOWER(category) = $${params.length}`);
         }
       }
@@ -3408,15 +3761,15 @@ function createApiRouter() {
       }
       const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
       const result = await pool.query(
-        `SELECT id, sku, name_en, name_ar, specs_en, specs_ar, category, brand, condition,
-                model_tag, price_egp, in_stock, customizable, image_url, featured,
+        `SELECT id, sku, name_en, name_ar, specs_en, specs_ar, spec_rows, category, brand, condition,
+                model_tag, price_egp, in_stock, customizable, image_url, featured, sort_order,
                 cpu, gpu, ram_gb, storage_gb, refresh_hz, benchmark_score,
                 gaming_score, productivity_score, performance_tier, created_at
          FROM products ${whereClause}
-         ORDER BY featured DESC, id ASC`,
+         ORDER BY sort_order ASC, id ASC`,
         params
       );
-      res.json({ products: result.rows });
+      res.json({ products: result.rows.map(mapProductRow) });
     } catch (error) {
       console.error("List products failed:", error);
       res.status(500).json({ error: "Failed to load products" });
@@ -3435,18 +3788,84 @@ function createApiRouter() {
         res.status(404).json({ error: "Product not found" });
         return;
       }
-      res.json({ product: result.rows[0] });
+      res.json({ product: mapProductRow(result.rows[0]) });
     } catch (error) {
       console.error("Get product failed:", error);
       res.status(500).json({ error: "Failed to fetch product" });
+    }
+  });
+  router.get("/products/:id/reviews", async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ error: "Invalid product ID" });
+        return;
+      }
+      const pool = getPool();
+      const result = await pool.query(
+        `SELECT id, product_id, user_id, reviewer_name, rating, comment, created_at
+         FROM product_reviews
+         WHERE product_id = $1
+         ORDER BY created_at DESC, id DESC`,
+        [id]
+      );
+      const reviews = result.rows;
+      const reviewCount = reviews.length;
+      const averageRating = reviewCount > 0 ? Number(
+        (reviews.reduce((sum, r) => sum + Number(r.rating || 0), 0) / reviewCount).toFixed(1)
+      ) : 0;
+      res.json({ reviews, averageRating, reviewCount });
+    } catch (error) {
+      console.error("Get product reviews failed:", error);
+      res.status(500).json({ error: "Failed to load reviews" });
+    }
+  });
+  router.post("/products/:id/reviews", async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ error: "Invalid product ID" });
+        return;
+      }
+      const pool = getPool();
+      const prodCheck = await pool.query("SELECT id FROM products WHERE id = $1", [id]);
+      if (prodCheck.rows.length === 0) {
+        res.status(404).json({ error: "Product not found" });
+        return;
+      }
+      const rating = Math.round(Number(req.body?.rating));
+      if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+        res.status(400).json({ error: "Rating must be between 1 and 5." });
+        return;
+      }
+      const reviewerName = sanitizeText(req.body?.reviewerName, 80) || req.authUser?.name || "";
+      const comment = sanitizeText(req.body?.comment, 1e3);
+      if (reviewerName.length < 2) {
+        res.status(400).json({ error: "Please enter your name (at least 2 characters)." });
+        return;
+      }
+      if (comment.length < 2) {
+        res.status(400).json({ error: "Please write a short review comment." });
+        return;
+      }
+      const inserted = await pool.query(
+        `INSERT INTO product_reviews (product_id, user_id, reviewer_name, rating, comment)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id, product_id, user_id, reviewer_name, rating, comment, created_at`,
+        [id, req.authUser?.userId ?? null, reviewerName, rating, comment]
+      );
+      res.status(201).json({ review: inserted.rows[0] });
+    } catch (error) {
+      console.error("Create product review failed:", error);
+      res.status(500).json({ error: "Failed to submit review" });
     }
   });
   const createProductHandler = async (req, res) => {
     try {
       const name_en = sanitizeText(req.body?.name_en, 240);
       const name_ar = sanitizeText(req.body?.name_ar, 240) || name_en;
-      const specs_en = sanitizeText(req.body?.specs_en, 300);
-      const specs_ar = sanitizeText(req.body?.specs_ar, 300) || specs_en;
+      const specs_en = sanitizeRichHtml(req.body?.specs_en, 25e3);
+      const specs_ar = sanitizeRichHtml(req.body?.specs_ar, 25e3) || specs_en;
       const category = sanitizeText(req.body?.category, 40);
       const brand = sanitizeText(req.body?.brand, 60);
       const condition = req.body?.condition === "Used" ? "Used" : "New";
@@ -3475,7 +3894,7 @@ function createApiRouter() {
         storage_gb: req.body?.storage_gb !== void 0 ? Math.max(0, Math.round(Number(req.body.storage_gb) || 0)) : void 0,
         refresh_hz: req.body?.refresh_hz !== void 0 ? Math.max(0, Math.round(Number(req.body.refresh_hz) || 0)) : void 0,
         name_en,
-        specs_en: specs_en || name_en
+        specs_en: stripHtmlTags(specs_en) || name_en
       });
       const manualBench = clampBenchScore(req.body?.benchmark_score);
       const manualGaming = clampBenchScore(req.body?.gaming_score);
@@ -3485,13 +3904,22 @@ function createApiRouter() {
       const gaming_score = manualGaming ?? estimated.gaming_score;
       const productivity_score = manualProd ?? estimated.productivity_score;
       const performance_tier = VALID_TIERS.has(requestedTier) ? requestedTier : getTierFromScore(benchmark_score);
+      const spec_rows = sanitizeSpecRows(req.body?.spec_rows);
+      const rawPlacement = sanitizeText(req.body?.placement, 20).toLowerCase();
+      const placement = rawPlacement === "start" || rawPlacement === "after" ? rawPlacement : "end";
+      const parsedAfterId = Number(req.body?.afterProductId);
+      const afterProductId = Number.isInteger(parsedAfterId) && parsedAfterId > 0 ? parsedAfterId : null;
+      const maxSortRes = await pool.query(
+        "SELECT COALESCE(MAX(sort_order), 0) AS max_sort FROM products"
+      );
+      const initialSortOrder = Number(maxSortRes.rows[0]?.max_sort || 0) + 10;
       const inserted = await pool.query(
         `INSERT INTO products (
-          sku, name_en, name_ar, specs_en, specs_ar, category, brand,
-          condition, model_tag, price_egp, in_stock, customizable, image_url, featured,
+          sku, name_en, name_ar, specs_en, specs_ar, spec_rows, category, brand,
+          condition, model_tag, price_egp, in_stock, customizable, image_url, featured, sort_order,
           cpu, gpu, ram_gb, storage_gb, refresh_hz, benchmark_score,
           gaming_score, productivity_score, performance_tier
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
         RETURNING *`,
         [
           sku,
@@ -3499,7 +3927,8 @@ function createApiRouter() {
           name_ar,
           specs_en || name_en,
           specs_ar || name_ar,
-          category,
+          JSON.stringify(spec_rows),
+          category.toLowerCase(),
           brand,
           condition,
           model_tag || brand.toUpperCase(),
@@ -3508,6 +3937,7 @@ function createApiRouter() {
           customizable,
           image_url,
           featured,
+          initialSortOrder,
           estimated.cpu,
           estimated.gpu,
           estimated.ram_gb,
@@ -3519,7 +3949,10 @@ function createApiRouter() {
           performance_tier
         ]
       );
-      res.status(201).json({ product: inserted.rows[0] });
+      const newProdId = Number(inserted.rows[0].id);
+      await applyCategoryProductPlacement(pool, newProdId, category, placement, afterProductId);
+      const refreshed = await pool.query("SELECT * FROM products WHERE id = $1", [newProdId]);
+      res.status(201).json({ product: mapProductRow(refreshed.rows[0] || inserted.rows[0]) });
     } catch (error) {
       console.error("Create product failed:", error);
       if (String(error?.message || "").toLowerCase().includes("unique")) {
@@ -3548,8 +3981,8 @@ function createApiRouter() {
       const price_egp = req.body?.price_egp !== void 0 && Number(req.body.price_egp) > 0 ? Math.round(Number(req.body.price_egp)) : current.price_egp;
       const name_en = req.body?.name_en ? sanitizeText(req.body.name_en, 240) : current.name_en;
       const name_ar = req.body?.name_ar ? sanitizeText(req.body.name_ar, 240) : current.name_ar;
-      const specs_en = req.body?.specs_en ? sanitizeText(req.body.specs_en, 300) : current.specs_en;
-      const specs_ar = req.body?.specs_ar ? sanitizeText(req.body.specs_ar, 300) : current.specs_ar;
+      const specs_en = req.body?.specs_en !== void 0 ? sanitizeRichHtml(req.body.specs_en, 25e3) || name_en : current.specs_en;
+      const specs_ar = req.body?.specs_ar !== void 0 ? sanitizeRichHtml(req.body.specs_ar, 25e3) || specs_en || name_ar : current.specs_ar;
       const brand = req.body?.brand ? sanitizeText(req.body.brand, 60) : current.brand;
       const model_tag = req.body?.model_tag !== void 0 ? sanitizeText(req.body.model_tag, 40) : current.model_tag;
       const requestedCategory = sanitizeText(req.body?.category, 40).toLowerCase();
@@ -3571,7 +4004,7 @@ function createApiRouter() {
         storage_gb,
         refresh_hz,
         name_en,
-        specs_en
+        specs_en: stripHtmlTags(specs_en) || name_en
       });
       const specsChanged = req.body?.cpu !== void 0 || req.body?.gpu !== void 0 || req.body?.ram_gb !== void 0 || req.body?.storage_gb !== void 0 || req.body?.refresh_hz !== void 0;
       const manualBench = clampBenchScore(req.body?.benchmark_score);
@@ -3582,15 +4015,15 @@ function createApiRouter() {
       const productivity_score = manualProd ?? (specsChanged || !current.productivity_score ? estimated.productivity_score : current.productivity_score);
       const requestedTier = sanitizeText(req.body?.performance_tier, 30);
       const performance_tier = VALID_TIERS.has(requestedTier) ? requestedTier : manualBench !== null || specsChanged || !current.performance_tier ? getTierFromScore(benchmark_score) : current.performance_tier;
-      const updated = await pool.query(
+      const nextSpecRowsJson = req.body?.spec_rows !== void 0 ? JSON.stringify(sanitizeSpecRows(req.body.spec_rows)) : current.spec_rows || "[]";
+      await pool.query(
         `UPDATE products
          SET in_stock = $1, price_egp = $2, name_en = $3, name_ar = $4,
-             specs_en = $5, specs_ar = $6, category = $7, condition = $8,
-             brand = $9, model_tag = $10, customizable = $11, image_url = $12,
-             cpu = $13, gpu = $14, ram_gb = $15, storage_gb = $16, refresh_hz = $17,
-             benchmark_score = $18, gaming_score = $19, productivity_score = $20, performance_tier = $21
-         WHERE id = $22
-         RETURNING *`,
+             specs_en = $5, specs_ar = $6, spec_rows = $7, category = $8, condition = $9,
+             brand = $10, model_tag = $11, customizable = $12, image_url = $13,
+             cpu = $14, gpu = $15, ram_gb = $16, storage_gb = $17, refresh_hz = $18,
+             benchmark_score = $19, gaming_score = $20, productivity_score = $21, performance_tier = $22
+         WHERE id = $23`,
         [
           in_stock,
           price_egp,
@@ -3598,6 +4031,7 @@ function createApiRouter() {
           name_ar,
           specs_en,
           specs_ar,
+          nextSpecRowsJson,
           category,
           condition,
           brand,
@@ -3616,10 +4050,106 @@ function createApiRouter() {
           id
         ]
       );
-      res.json({ product: updated.rows[0] });
+      const rawPlacement = sanitizeText(req.body?.placement, 20).toLowerCase();
+      const parsedAfterId = Number(req.body?.afterProductId);
+      const afterProductId = Number.isInteger(parsedAfterId) && parsedAfterId > 0 ? parsedAfterId : null;
+      const categoryChanged = String(current.category || "").toLowerCase() !== String(category || "").toLowerCase();
+      if (rawPlacement === "start" || rawPlacement === "end" || rawPlacement === "after") {
+        await applyCategoryProductPlacement(pool, id, category, rawPlacement, afterProductId);
+      } else if (categoryChanged && rawPlacement !== "keep") {
+        await applyCategoryProductPlacement(pool, id, category, "end", null);
+      }
+      const refreshed = await pool.query("SELECT * FROM products WHERE id = $1", [id]);
+      res.json({ product: mapProductRow(refreshed.rows[0]) });
     } catch (error) {
       console.error("Update product failed:", error);
       res.status(500).json({ error: "Failed to update product" });
+    }
+  };
+  const reorderProductsHandler = async (req, res) => {
+    try {
+      const pool = getPool();
+      const allRes = await pool.query(
+        "SELECT id, category, sort_order FROM products ORDER BY sort_order ASC, id ASC"
+      );
+      const allRows = allRes.rows.map((r) => ({
+        id: Number(r.id),
+        category: String(r.category || "").trim().toLowerCase(),
+        sort_order: Number(r.sort_order || 0)
+      }));
+      const categoryFilter = sanitizeText(req.body?.category, 40).toLowerCase();
+      const hasCategoryFilter = Boolean(categoryFilter && categoryFilter !== "all");
+      let nextGlobalIds = null;
+      if (Array.isArray(req.body?.orderedIds) && req.body.orderedIds.length > 0) {
+        const requestedIds = Array.from(
+          new Set(
+            req.body.orderedIds.map((v) => Number(v)).filter((v) => Number.isInteger(v) && v > 0)
+          )
+        );
+        if (hasCategoryFilter) {
+          const catRows = allRows.filter((r) => r.category === categoryFilter);
+          const validSet = new Set(catRows.map((r) => r.id));
+          const orderedCatIds = requestedIds.filter((id) => validSet.has(id));
+          for (const r of catRows) {
+            if (!orderedCatIds.includes(r.id)) orderedCatIds.push(r.id);
+          }
+          let cursor = 0;
+          nextGlobalIds = allRows.map(
+            (r) => r.category === categoryFilter ? orderedCatIds[cursor++] : r.id
+          );
+        } else {
+          const validSet = new Set(allRows.map((r) => r.id));
+          const orderedAll = requestedIds.filter((id) => validSet.has(id));
+          for (const r of allRows) {
+            if (!orderedAll.includes(r.id)) orderedAll.push(r.id);
+          }
+          nextGlobalIds = orderedAll;
+        }
+      } else {
+        const productId = Number(req.body?.productId);
+        const direction = sanitizeText(req.body?.direction, 10).toLowerCase();
+        if (!Number.isInteger(productId) || productId <= 0 || direction !== "up" && direction !== "down") {
+          res.status(400).json({ error: "orderedIds or valid productId and direction (up/down) are required." });
+          return;
+        }
+        const scopedRows = hasCategoryFilter ? allRows.filter((r) => r.category === categoryFilter) : allRows;
+        const idx = scopedRows.findIndex((r) => r.id === productId);
+        if (idx < 0) {
+          res.status(404).json({ error: "Product not found in selected scope." });
+          return;
+        }
+        const swapIdx = direction === "up" ? idx - 1 : idx + 1;
+        if (swapIdx >= 0 && swapIdx < scopedRows.length) {
+          const swappedIds = scopedRows.map((r) => r.id);
+          const tmp = swappedIds[idx];
+          swappedIds[idx] = swappedIds[swapIdx];
+          swappedIds[swapIdx] = tmp;
+          if (hasCategoryFilter) {
+            let cursor = 0;
+            nextGlobalIds = allRows.map(
+              (r) => r.category === categoryFilter ? swappedIds[cursor++] : r.id
+            );
+          } else {
+            nextGlobalIds = swappedIds;
+          }
+        } else {
+          nextGlobalIds = allRows.map((r) => r.id);
+        }
+      }
+      if (nextGlobalIds) {
+        const sortMap = new Map(allRows.map((r) => [r.id, r.sort_order]));
+        await persistGlobalProductOrder(
+          pool,
+          nextGlobalIds.map((id) => ({ id, sort_order: sortMap.get(id) ?? 0 }))
+        );
+      }
+      const refreshedRes = await pool.query(
+        "SELECT * FROM products ORDER BY sort_order ASC, id ASC"
+      );
+      res.json({ ok: true, products: refreshedRes.rows.map(mapProductRow) });
+    } catch (error) {
+      console.error("Reorder products failed:", error);
+      res.status(500).json({ error: "Failed to reorder products" });
     }
   };
   const deleteProductHandler = async (req, res) => {
@@ -3641,6 +4171,7 @@ function createApiRouter() {
       res.status(500).json({ error: "Failed to delete product" });
     }
   };
+  router.post("/admin/products/reorder", requirePermission("manage_products"), reorderProductsHandler);
   router.post("/admin/products", requirePermission("manage_products"), createProductHandler);
   router.patch("/admin/products/:id", requirePermission("manage_products"), updateProductHandler);
   router.put("/admin/products/:id", requirePermission("manage_products"), updateProductHandler);
@@ -4038,8 +4569,8 @@ function createApiRouter() {
         }
         roomCode = roomCode || `ROOM-${crypto3.randomBytes(4).toString("hex").toUpperCase()}`;
         const createdRoom = await pool.query(
-          `INSERT INTO chat_rooms (room_code, user_id, customer_name, customer_phone, status)
-           VALUES ($1, $2, $3, $4, 'open')
+          `INSERT INTO chat_rooms (room_code, user_id, customer_name, customer_phone, status, customer_is_online, customer_last_seen_at)
+           VALUES ($1, $2, $3, $4, 'open', true, CURRENT_TIMESTAMP)
            RETURNING *`,
           [roomCode, req.authUser?.userId ?? null, customerName, customerPhone]
         );
@@ -4061,10 +4592,22 @@ function createApiRouter() {
          RETURNING *`,
         [room.id, requestedSenderType, senderName, messageText]
       );
-      await pool.query(
-        "UPDATE chat_rooms SET last_message_at = CURRENT_TIMESTAMP, status = $1 WHERE id = $2",
-        [requestedSenderType === "customer" ? "open" : room.status, room.id]
-      );
+      if (requestedSenderType === "customer") {
+        await pool.query(
+          `UPDATE chat_rooms
+           SET last_message_at = CURRENT_TIMESTAMP,
+               status = 'open',
+               customer_is_online = true,
+               customer_last_seen_at = CURRENT_TIMESTAMP
+           WHERE id = $1`,
+          [room.id]
+        );
+      } else {
+        await pool.query(
+          "UPDATE chat_rooms SET last_message_at = CURRENT_TIMESTAMP, status = $1 WHERE id = $2",
+          [room.status, room.id]
+        );
+      }
       if (requestedSenderType === "customer") {
         void createAndDispatchNotification({
           targetRole: "admin_staff",
@@ -4175,6 +4718,132 @@ function createApiRouter() {
     } catch (error) {
       console.error("Update chat room failed:", error);
       res.status(500).json({ error: "Failed to update chat room" });
+    }
+  });
+  router.post(
+    "/chat/presence",
+    express.text({ type: "text/plain", limit: "16kb" }),
+    async (req, res) => {
+      try {
+        let payload = req.body;
+        if (typeof payload === "string") {
+          try {
+            payload = JSON.parse(payload);
+          } catch {
+            payload = {};
+          }
+        }
+        const roomCode = sanitizeText(payload?.roomCode, 64);
+        const online = Boolean(payload?.online);
+        const pool = getPool();
+        let updatedCount = 0;
+        if (roomCode) {
+          const result = await pool.query(
+            `UPDATE chat_rooms
+             SET customer_is_online = $1,
+                 customer_last_seen_at = CURRENT_TIMESTAMP
+             WHERE room_code = $2
+             RETURNING room_code`,
+            [online, roomCode]
+          );
+          updatedCount = result.rows.length;
+        } else if (req.authUser) {
+          const result = await pool.query(
+            `UPDATE chat_rooms
+             SET customer_is_online = $1,
+                 customer_last_seen_at = CURRENT_TIMESTAMP
+             WHERE user_id = $2
+             RETURNING room_code`,
+            [online, req.authUser.userId]
+          );
+          updatedCount = result.rows.length;
+        }
+        res.json({ ok: true, roomCode, online, updatedCount });
+      } catch (error) {
+        console.error("Chat presence update failed:", error);
+        res.status(500).json({ error: "Failed to update chat presence" });
+      }
+    }
+  );
+  router.post("/admin/chat/rooms/bulk-status", requirePermission("manage_chat"), async (req, res) => {
+    try {
+      const rawCodes = Array.isArray(req.body?.roomCodes) ? req.body.roomCodes : [];
+      const roomCodes = Array.from(
+        new Set(rawCodes.map((c) => sanitizeText(c, 64)).filter(Boolean))
+      ).slice(0, 100);
+      if (roomCodes.length === 0) {
+        res.status(400).json({ error: "Select at least one chat room." });
+        return;
+      }
+      const status = req.body?.status === "closed" ? "closed" : "open";
+      const pool = getPool();
+      const placeholders = roomCodes.map((_, idx) => `$${idx + 2}`).join(", ");
+      const result = await pool.query(
+        `UPDATE chat_rooms SET status = $1 WHERE room_code IN (${placeholders}) RETURNING room_code`,
+        [status, ...roomCodes]
+      );
+      res.json({ ok: true, status, updatedCount: result.rows.length });
+    } catch (error) {
+      console.error("Bulk update chat rooms failed:", error);
+      res.status(500).json({ error: "Failed to update selected chat rooms" });
+    }
+  });
+  router.post("/admin/chat/rooms/bulk-delete", requirePermission("manage_chat"), async (req, res) => {
+    try {
+      const rawCodes = Array.isArray(req.body?.roomCodes) ? req.body.roomCodes : [];
+      const roomCodes = Array.from(
+        new Set(rawCodes.map((c) => sanitizeText(c, 64)).filter(Boolean))
+      ).slice(0, 100);
+      if (roomCodes.length === 0) {
+        res.status(400).json({ error: "Select at least one chat room." });
+        return;
+      }
+      const pool = getPool();
+      const codePlaceholders = roomCodes.map((_, idx) => `$${idx + 1}`).join(", ");
+      const matchingRooms = await pool.query(
+        `SELECT id FROM chat_rooms WHERE room_code IN (${codePlaceholders})`,
+        roomCodes
+      );
+      const roomIds = matchingRooms.rows.map((r) => r.id);
+      if (roomIds.length === 0) {
+        res.json({ ok: true, deletedCount: 0 });
+        return;
+      }
+      const idPlaceholders = roomIds.map((_, idx) => `$${idx + 1}`).join(", ");
+      await pool.query(`DELETE FROM chat_messages WHERE room_id IN (${idPlaceholders})`, roomIds);
+      const deleted = await pool.query(
+        `DELETE FROM chat_rooms WHERE id IN (${idPlaceholders}) RETURNING id`,
+        roomIds
+      );
+      res.json({ ok: true, deletedCount: deleted.rows.length });
+    } catch (error) {
+      console.error("Bulk delete chat rooms failed:", error);
+      res.status(500).json({ error: "Failed to delete selected chat rooms" });
+    }
+  });
+  router.delete("/admin/chat/rooms/:roomCode", requirePermission("manage_chat"), async (req, res) => {
+    try {
+      const roomCode = sanitizeText(req.params.roomCode, 64);
+      if (!roomCode) {
+        res.status(400).json({ error: "Invalid room code." });
+        return;
+      }
+      const pool = getPool();
+      const roomRes = await pool.query(
+        "SELECT id FROM chat_rooms WHERE room_code = $1",
+        [roomCode]
+      );
+      if (roomRes.rows.length === 0) {
+        res.status(404).json({ error: "Chat room not found" });
+        return;
+      }
+      const roomId = roomRes.rows[0].id;
+      await pool.query("DELETE FROM chat_messages WHERE room_id = $1", [roomId]);
+      await pool.query("DELETE FROM chat_rooms WHERE id = $1", [roomId]);
+      res.json({ ok: true, deletedCount: 1 });
+    } catch (error) {
+      console.error("Delete chat room failed:", error);
+      res.status(500).json({ error: "Failed to delete chat room" });
     }
   });
   router.post("/newsletter", async (req, res) => {
@@ -5033,12 +5702,33 @@ async function startServer() {
   });
   if (!isProduction) {
     const viteModule = "vite";
+    const hmrDisabled = process.env.DISABLE_HMR === "true";
     const { createServer: createViteServer } = await import(viteModule);
     const vite = await createViteServer({
+      plugins: [
+        {
+          name: "safe-vite-client-ws-send",
+          transform(code, id) {
+            if (id.includes("vite/dist/client/client.mjs")) {
+              let out = code.replace(
+                "ws.send(JSON.stringify(data));",
+                "if (ws && ws.readyState === ws.OPEN) ws.send(JSON.stringify(data));"
+              );
+              if (hmrDisabled) {
+                out = out.replace(
+                  "transport.connect(createHMRHandler(handleMessage));",
+                  "/* HMR disabled: skip WebSocket connect */"
+                );
+              }
+              return out;
+            }
+          }
+        }
+      ],
       server: {
         middlewareMode: true,
         allowedHosts: true,
-        ws: { server: httpServer }
+        ...hmrDisabled ? { hmr: false, ws: false } : { ws: { server: httpServer } }
       },
       appType: "spa"
     });

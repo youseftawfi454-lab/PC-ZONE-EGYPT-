@@ -39,14 +39,26 @@ import {
 } from '../shared/permissions.ts';
 
 import {
+  computePlacedProductOrder,
   DEFAULT_SITE_SETTINGS,
   normalizeBrandSlug,
   normalizeCategorySlug,
   normalizePageSlug,
   type PageBlock,
+  type PlacementMode,
   type SiteSettings,
 } from '../shared/siteConfig.ts';
+import { sanitizeRichHtml, stripHtmlTags } from '../shared/richText.ts';
+import { sanitizeSpecRows } from '../shared/specSheet.ts';
 import { createAndDispatchNotification, getOrCreateVapidKeys } from './push.ts';
+
+function mapProductRow(row: any) {
+  if (!row || typeof row !== 'object') return row;
+  return {
+    ...row,
+    spec_rows: sanitizeSpecRows(row.spec_rows),
+  };
+}
 
 const VALID_TIERS = new Set<PerformanceTier>(['Entry', 'Mid-Range', 'High-End', 'Flagship']);
 
@@ -63,9 +75,10 @@ const VALID_CATEGORIES = new Set([
   'workstations',
   'all_in_one',
   'monitors',
+  'cpus',
+  'vga',
   'hardware',
   'accessories',
-  'vga',
 ]);
 
 const VALID_ORDER_STATUSES = new Set<OrderStatus>([
@@ -267,6 +280,99 @@ async function isCategoryAllowed(pool: ReturnType<typeof getPool>, categorySlug:
     [clean]
   );
   return res.rows.length > 0;
+}
+
+async function persistGlobalProductOrder(
+  pool: ReturnType<typeof getPool>,
+  orderedRows: Array<{ id: number; sort_order: number }>
+): Promise<void> {
+  for (let idx = 0; idx < orderedRows.length; idx++) {
+    const targetSort = (idx + 1) * 10;
+    if (Number(orderedRows[idx].sort_order) !== targetSort) {
+      await pool.query('UPDATE products SET sort_order = $1 WHERE id = $2', [
+        targetSort,
+        orderedRows[idx].id,
+      ]);
+    }
+  }
+}
+
+async function applyCategoryProductPlacement(
+  pool: ReturnType<typeof getPool>,
+  productId: number,
+  category: string,
+  placement: PlacementMode = 'end',
+  afterProductId?: number | null
+): Promise<void> {
+  const allRes = await pool.query<{ id: number; category: string; sort_order: number }>(
+    'SELECT id, category, sort_order FROM products ORDER BY sort_order ASC, id ASC'
+  );
+  const allRows = allRes.rows.map((r) => ({
+    id: Number(r.id),
+    category: String(r.category || '').trim().toLowerCase(),
+    sort_order: Number(r.sort_order || 0),
+  }));
+
+  const normCat = category.trim().toLowerCase();
+  const withoutTarget = allRows.filter((r) => r.id !== productId);
+  const catIds = withoutTarget.filter((r) => r.category === normCat).map((r) => r.id);
+  const nextCatIds = computePlacedProductOrder(catIds, productId, placement, afterProductId ?? undefined);
+
+  const catPositions: number[] = [];
+  for (let i = 0; i < withoutTarget.length; i++) {
+    if (withoutTarget[i].category === normCat) {
+      catPositions.push(i);
+    }
+  }
+
+  let nextGlobalIds: number[];
+  if (placement === 'end') {
+    if (catPositions.length > 0) {
+      const lastCatIdx = catPositions[catPositions.length - 1];
+      const base = withoutTarget.map((r) => r.id);
+      base.splice(lastCatIdx + 1, 0, productId);
+      nextGlobalIds = base;
+    } else {
+      nextGlobalIds = [...withoutTarget.map((r) => r.id), productId];
+    }
+  } else if (placement === 'start') {
+    if (catPositions.length > 0) {
+      const firstCatIdx = catPositions[0];
+      const base = withoutTarget.map((r) => r.id);
+      base.splice(firstCatIdx, 0, productId);
+      nextGlobalIds = base;
+    } else {
+      nextGlobalIds = [productId, ...withoutTarget.map((r) => r.id)];
+    }
+  } else {
+    // placement === 'after'
+    const anchorTargetId =
+      afterProductId && afterProductId !== productId && nextCatIds.includes(afterProductId)
+        ? afterProductId
+        : null;
+    const anchorGlobalIdx = anchorTargetId
+      ? withoutTarget.findIndex((r) => r.id === anchorTargetId)
+      : -1;
+    if (anchorGlobalIdx >= 0) {
+      const base = withoutTarget.map((r) => r.id);
+      base.splice(anchorGlobalIdx + 1, 0, productId);
+      nextGlobalIds = base;
+    } else if (catPositions.length > 0) {
+      const lastCatIdx = catPositions[catPositions.length - 1];
+      const base = withoutTarget.map((r) => r.id);
+      base.splice(lastCatIdx + 1, 0, productId);
+      nextGlobalIds = base;
+    } else {
+      nextGlobalIds = [...withoutTarget.map((r) => r.id), productId];
+    }
+  }
+
+  const sortMap = new Map(allRows.map((r) => [r.id, r.sort_order]));
+  const finalOrdered = nextGlobalIds.map((id) => ({
+    id,
+    sort_order: sortMap.get(id) ?? 0,
+  }));
+  await persistGlobalProductOrder(pool, finalOrdered);
 }
 
 export function createApiRouter(): express.Router {
@@ -1377,12 +1483,13 @@ export function createApiRouter(): express.Router {
       const params: unknown[] = [];
 
       if (category && category !== 'all') {
+        const lowerCat = category.toLowerCase();
         const poolCatRes = await pool.query<{
           slug: string;
           filter_category: string;
           filter_keywords: string;
         }>('SELECT slug, filter_category, filter_keywords FROM categories WHERE slug = $1 LIMIT 1', [
-          category.toLowerCase(),
+          lowerCat,
         ]);
         const dynamicCat = poolCatRes.rows[0];
         if (dynamicCat && dynamicCat.filter_keywords) {
@@ -1394,7 +1501,7 @@ export function createApiRouter(): express.Router {
           if (baseCat && baseCat !== 'all') {
             params.push(baseCat);
             const catIdx = params.length;
-            params.push(dynamicCat.slug);
+            params.push(dynamicCat.slug.toLowerCase());
             const slugIdx = params.length;
             if (keywords.length > 0) {
               const kwConds = keywords.map((kw) => {
@@ -1402,13 +1509,19 @@ export function createApiRouter(): express.Router {
                 const i = params.length;
                 return `(name_en ILIKE $${i} OR name_ar ILIKE $${i} OR specs_en ILIKE $${i} OR specs_ar ILIKE $${i} OR gpu ILIKE $${i} OR cpu ILIKE $${i} OR model_tag ILIKE $${i})`;
               });
-              conditions.push(`(category = $${slugIdx} OR (category = $${catIdx} AND (${kwConds.join(' OR ')})))`);
+              const legacyHardwareCond =
+                slugIdx && (dynamicCat.slug === 'cpus' || dynamicCat.slug === 'vga')
+                  ? ` OR (LOWER(category) = 'hardware' AND (${kwConds.join(' OR ')}))`
+                  : '';
+              conditions.push(
+                `(LOWER(category) = $${slugIdx} OR (LOWER(category) = $${catIdx} AND (${kwConds.join(' OR ')}))${legacyHardwareCond})`
+              );
             } else {
-              conditions.push(`(category = $${slugIdx} OR category = $${catIdx})`);
+              conditions.push(`(LOWER(category) = $${slugIdx} OR LOWER(category) = $${catIdx})`);
             }
           }
         } else {
-          params.push(category.toLowerCase());
+          params.push(lowerCat);
           conditions.push(`LOWER(category) = $${params.length}`);
         }
       }
@@ -1423,16 +1536,16 @@ export function createApiRouter(): express.Router {
 
       const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
       const result = await pool.query(
-        `SELECT id, sku, name_en, name_ar, specs_en, specs_ar, category, brand, condition,
-                model_tag, price_egp, in_stock, customizable, image_url, featured,
+        `SELECT id, sku, name_en, name_ar, specs_en, specs_ar, spec_rows, category, brand, condition,
+                model_tag, price_egp, in_stock, customizable, image_url, featured, sort_order,
                 cpu, gpu, ram_gb, storage_gb, refresh_hz, benchmark_score,
                 gaming_score, productivity_score, performance_tier, created_at
          FROM products ${whereClause}
-         ORDER BY featured DESC, id ASC`,
+         ORDER BY sort_order ASC, id ASC`,
         params
       );
 
-      res.json({ products: result.rows });
+      res.json({ products: result.rows.map(mapProductRow) });
     } catch (error) {
       console.error('List products failed:', error);
       res.status(500).json({ error: 'Failed to load products' });
@@ -1452,10 +1565,86 @@ export function createApiRouter(): express.Router {
         res.status(404).json({ error: 'Product not found' });
         return;
       }
-      res.json({ product: result.rows[0] });
+      res.json({ product: mapProductRow(result.rows[0]) });
     } catch (error) {
       console.error('Get product failed:', error);
       res.status(500).json({ error: 'Failed to fetch product' });
+    }
+  });
+
+  router.get('/products/:id/reviews', async (req, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ error: 'Invalid product ID' });
+        return;
+      }
+      const pool = getPool();
+      const result = await pool.query(
+        `SELECT id, product_id, user_id, reviewer_name, rating, comment, created_at
+         FROM product_reviews
+         WHERE product_id = $1
+         ORDER BY created_at DESC, id DESC`,
+        [id]
+      );
+      const reviews = result.rows;
+      const reviewCount = reviews.length;
+      const averageRating =
+        reviewCount > 0
+          ? Number(
+              (reviews.reduce((sum: number, r: any) => sum + Number(r.rating || 0), 0) / reviewCount).toFixed(1)
+            )
+          : 0;
+      res.json({ reviews, averageRating, reviewCount });
+    } catch (error) {
+      console.error('Get product reviews failed:', error);
+      res.status(500).json({ error: 'Failed to load reviews' });
+    }
+  });
+
+  router.post('/products/:id/reviews', async (req: AuthenticatedRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ error: 'Invalid product ID' });
+        return;
+      }
+      const pool = getPool();
+      const prodCheck = await pool.query('SELECT id FROM products WHERE id = $1', [id]);
+      if (prodCheck.rows.length === 0) {
+        res.status(404).json({ error: 'Product not found' });
+        return;
+      }
+
+      const rating = Math.round(Number(req.body?.rating));
+      if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+        res.status(400).json({ error: 'Rating must be between 1 and 5.' });
+        return;
+      }
+
+      const reviewerName = sanitizeText(req.body?.reviewerName, 80) || req.authUser?.name || '';
+      const comment = sanitizeText(req.body?.comment, 1000);
+
+      if (reviewerName.length < 2) {
+        res.status(400).json({ error: 'Please enter your name (at least 2 characters).' });
+        return;
+      }
+      if (comment.length < 2) {
+        res.status(400).json({ error: 'Please write a short review comment.' });
+        return;
+      }
+
+      const inserted = await pool.query(
+        `INSERT INTO product_reviews (product_id, user_id, reviewer_name, rating, comment)
+         VALUES ($1, $2, $3, $4, $5)
+         RETURNING id, product_id, user_id, reviewer_name, rating, comment, created_at`,
+        [id, req.authUser?.userId ?? null, reviewerName, rating, comment]
+      );
+
+      res.status(201).json({ review: inserted.rows[0] });
+    } catch (error) {
+      console.error('Create product review failed:', error);
+      res.status(500).json({ error: 'Failed to submit review' });
     }
   });
 
@@ -1463,8 +1652,8 @@ export function createApiRouter(): express.Router {
     try {
       const name_en = sanitizeText(req.body?.name_en, 240);
       const name_ar = sanitizeText(req.body?.name_ar, 240) || name_en;
-      const specs_en = sanitizeText(req.body?.specs_en, 300);
-      const specs_ar = sanitizeText(req.body?.specs_ar, 300) || specs_en;
+      const specs_en = sanitizeRichHtml(req.body?.specs_en, 25000);
+      const specs_ar = sanitizeRichHtml(req.body?.specs_ar, 25000) || specs_en;
       const category = sanitizeText(req.body?.category, 40);
       const brand = sanitizeText(req.body?.brand, 60);
       const condition = req.body?.condition === 'Used' ? 'Used' : 'New';
@@ -1505,7 +1694,7 @@ export function createApiRouter(): express.Router {
         refresh_hz:
           req.body?.refresh_hz !== undefined ? Math.max(0, Math.round(Number(req.body.refresh_hz) || 0)) : undefined,
         name_en,
-        specs_en: specs_en || name_en,
+        specs_en: stripHtmlTags(specs_en) || name_en,
       });
 
       const manualBench = clampBenchScore(req.body?.benchmark_score);
@@ -1520,13 +1709,25 @@ export function createApiRouter(): express.Router {
         ? requestedTier
         : getTierFromScore(benchmark_score);
 
+      const spec_rows = sanitizeSpecRows(req.body?.spec_rows);
+      const rawPlacement = sanitizeText(req.body?.placement, 20).toLowerCase();
+      const placement: PlacementMode =
+        rawPlacement === 'start' || rawPlacement === 'after' ? rawPlacement : 'end';
+      const parsedAfterId = Number(req.body?.afterProductId);
+      const afterProductId = Number.isInteger(parsedAfterId) && parsedAfterId > 0 ? parsedAfterId : null;
+
+      const maxSortRes = await pool.query<{ max_sort: number }>(
+        'SELECT COALESCE(MAX(sort_order), 0) AS max_sort FROM products'
+      );
+      const initialSortOrder = Number(maxSortRes.rows[0]?.max_sort || 0) + 10;
+
       const inserted = await pool.query(
         `INSERT INTO products (
-          sku, name_en, name_ar, specs_en, specs_ar, category, brand,
-          condition, model_tag, price_egp, in_stock, customizable, image_url, featured,
+          sku, name_en, name_ar, specs_en, specs_ar, spec_rows, category, brand,
+          condition, model_tag, price_egp, in_stock, customizable, image_url, featured, sort_order,
           cpu, gpu, ram_gb, storage_gb, refresh_hz, benchmark_score,
           gaming_score, productivity_score, performance_tier
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25)
         RETURNING *`,
         [
           sku,
@@ -1534,7 +1735,8 @@ export function createApiRouter(): express.Router {
           name_ar,
           specs_en || name_en,
           specs_ar || name_ar,
-          category,
+          JSON.stringify(spec_rows),
+          category.toLowerCase(),
           brand,
           condition,
           model_tag || brand.toUpperCase(),
@@ -1543,6 +1745,7 @@ export function createApiRouter(): express.Router {
           customizable,
           image_url,
           featured,
+          initialSortOrder,
           estimated.cpu,
           estimated.gpu,
           estimated.ram_gb,
@@ -1555,7 +1758,11 @@ export function createApiRouter(): express.Router {
         ]
       );
 
-      res.status(201).json({ product: inserted.rows[0] });
+      const newProdId = Number(inserted.rows[0].id);
+      await applyCategoryProductPlacement(pool, newProdId, category, placement, afterProductId);
+      const refreshed = await pool.query('SELECT * FROM products WHERE id = $1', [newProdId]);
+
+      res.status(201).json({ product: mapProductRow(refreshed.rows[0] || inserted.rows[0]) });
     } catch (error: any) {
       console.error('Create product failed:', error);
       if (String(error?.message || '').toLowerCase().includes('unique')) {
@@ -1591,8 +1798,14 @@ export function createApiRouter(): express.Router {
           : current.price_egp;
       const name_en = req.body?.name_en ? sanitizeText(req.body.name_en, 240) : current.name_en;
       const name_ar = req.body?.name_ar ? sanitizeText(req.body.name_ar, 240) : current.name_ar;
-      const specs_en = req.body?.specs_en ? sanitizeText(req.body.specs_en, 300) : current.specs_en;
-      const specs_ar = req.body?.specs_ar ? sanitizeText(req.body.specs_ar, 300) : current.specs_ar;
+      const specs_en =
+        req.body?.specs_en !== undefined
+          ? sanitizeRichHtml(req.body.specs_en, 25000) || name_en
+          : current.specs_en;
+      const specs_ar =
+        req.body?.specs_ar !== undefined
+          ? sanitizeRichHtml(req.body.specs_ar, 25000) || specs_en || name_ar
+          : current.specs_ar;
       const brand = req.body?.brand ? sanitizeText(req.body.brand, 60) : current.brand;
       const model_tag =
         req.body?.model_tag !== undefined ? sanitizeText(req.body.model_tag, 40) : current.model_tag;
@@ -1640,7 +1853,7 @@ export function createApiRouter(): express.Router {
         storage_gb,
         refresh_hz,
         name_en,
-        specs_en,
+        specs_en: stripHtmlTags(specs_en) || name_en,
       });
 
       const specsChanged =
@@ -1669,15 +1882,19 @@ export function createApiRouter(): express.Router {
           ? getTierFromScore(benchmark_score)
           : current.performance_tier;
 
-      const updated = await pool.query(
+      const nextSpecRowsJson =
+        req.body?.spec_rows !== undefined
+          ? JSON.stringify(sanitizeSpecRows(req.body.spec_rows))
+          : current.spec_rows || '[]';
+
+      await pool.query(
         `UPDATE products
          SET in_stock = $1, price_egp = $2, name_en = $3, name_ar = $4,
-             specs_en = $5, specs_ar = $6, category = $7, condition = $8,
-             brand = $9, model_tag = $10, customizable = $11, image_url = $12,
-             cpu = $13, gpu = $14, ram_gb = $15, storage_gb = $16, refresh_hz = $17,
-             benchmark_score = $18, gaming_score = $19, productivity_score = $20, performance_tier = $21
-         WHERE id = $22
-         RETURNING *`,
+             specs_en = $5, specs_ar = $6, spec_rows = $7, category = $8, condition = $9,
+             brand = $10, model_tag = $11, customizable = $12, image_url = $13,
+             cpu = $14, gpu = $15, ram_gb = $16, storage_gb = $17, refresh_hz = $18,
+             benchmark_score = $19, gaming_score = $20, productivity_score = $21, performance_tier = $22
+         WHERE id = $23`,
         [
           in_stock,
           price_egp,
@@ -1685,6 +1902,7 @@ export function createApiRouter(): express.Router {
           name_ar,
           specs_en,
           specs_ar,
+          nextSpecRowsJson,
           category,
           condition,
           brand,
@@ -1704,10 +1922,122 @@ export function createApiRouter(): express.Router {
         ]
       );
 
-      res.json({ product: updated.rows[0] });
+      const rawPlacement = sanitizeText(req.body?.placement, 20).toLowerCase();
+      const parsedAfterId = Number(req.body?.afterProductId);
+      const afterProductId = Number.isInteger(parsedAfterId) && parsedAfterId > 0 ? parsedAfterId : null;
+      const categoryChanged = String(current.category || '').toLowerCase() !== String(category || '').toLowerCase();
+
+      if (rawPlacement === 'start' || rawPlacement === 'end' || rawPlacement === 'after') {
+        await applyCategoryProductPlacement(pool, id, category, rawPlacement as PlacementMode, afterProductId);
+      } else if (categoryChanged && rawPlacement !== 'keep') {
+        await applyCategoryProductPlacement(pool, id, category, 'end', null);
+      }
+
+      const refreshed = await pool.query('SELECT * FROM products WHERE id = $1', [id]);
+      res.json({ product: mapProductRow(refreshed.rows[0]) });
     } catch (error) {
       console.error('Update product failed:', error);
       res.status(500).json({ error: 'Failed to update product' });
+    }
+  };
+
+  const reorderProductsHandler: express.RequestHandler = async (req, res) => {
+    try {
+      const pool = getPool();
+      const allRes = await pool.query<{ id: number; category: string; sort_order: number }>(
+        'SELECT id, category, sort_order FROM products ORDER BY sort_order ASC, id ASC'
+      );
+      const allRows = allRes.rows.map((r) => ({
+        id: Number(r.id),
+        category: String(r.category || '').trim().toLowerCase(),
+        sort_order: Number(r.sort_order || 0),
+      }));
+
+      const categoryFilter = sanitizeText(req.body?.category, 40).toLowerCase();
+      const hasCategoryFilter = Boolean(categoryFilter && categoryFilter !== 'all');
+
+      let nextGlobalIds: number[] | null = null;
+
+      if (Array.isArray(req.body?.orderedIds) && req.body.orderedIds.length > 0) {
+        const requestedIds = Array.from(
+          new Set(
+            req.body.orderedIds
+              .map((v: unknown) => Number(v))
+              .filter((v: number) => Number.isInteger(v) && v > 0)
+          )
+        ) as number[];
+
+        if (hasCategoryFilter) {
+          const catRows = allRows.filter((r) => r.category === categoryFilter);
+          const validSet = new Set(catRows.map((r) => r.id));
+          const orderedCatIds = requestedIds.filter((id) => validSet.has(id));
+          for (const r of catRows) {
+            if (!orderedCatIds.includes(r.id)) orderedCatIds.push(r.id);
+          }
+          let cursor = 0;
+          nextGlobalIds = allRows.map((r) =>
+            r.category === categoryFilter ? orderedCatIds[cursor++] : r.id
+          );
+        } else {
+          const validSet = new Set(allRows.map((r) => r.id));
+          const orderedAll = requestedIds.filter((id) => validSet.has(id));
+          for (const r of allRows) {
+            if (!orderedAll.includes(r.id)) orderedAll.push(r.id);
+          }
+          nextGlobalIds = orderedAll;
+        }
+      } else {
+        const productId = Number(req.body?.productId);
+        const direction = sanitizeText(req.body?.direction, 10).toLowerCase();
+        if (!Number.isInteger(productId) || productId <= 0 || (direction !== 'up' && direction !== 'down')) {
+          res.status(400).json({ error: 'orderedIds or valid productId and direction (up/down) are required.' });
+          return;
+        }
+
+        const scopedRows = hasCategoryFilter
+          ? allRows.filter((r) => r.category === categoryFilter)
+          : allRows;
+        const idx = scopedRows.findIndex((r) => r.id === productId);
+        if (idx < 0) {
+          res.status(404).json({ error: 'Product not found in selected scope.' });
+          return;
+        }
+
+        const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+        if (swapIdx >= 0 && swapIdx < scopedRows.length) {
+          const swappedIds = scopedRows.map((r) => r.id);
+          const tmp = swappedIds[idx];
+          swappedIds[idx] = swappedIds[swapIdx];
+          swappedIds[swapIdx] = tmp;
+
+          if (hasCategoryFilter) {
+            let cursor = 0;
+            nextGlobalIds = allRows.map((r) =>
+              r.category === categoryFilter ? swappedIds[cursor++] : r.id
+            );
+          } else {
+            nextGlobalIds = swappedIds;
+          }
+        } else {
+          nextGlobalIds = allRows.map((r) => r.id);
+        }
+      }
+
+      if (nextGlobalIds) {
+        const sortMap = new Map(allRows.map((r) => [r.id, r.sort_order]));
+        await persistGlobalProductOrder(
+          pool,
+          nextGlobalIds.map((id) => ({ id, sort_order: sortMap.get(id) ?? 0 }))
+        );
+      }
+
+      const refreshedRes = await pool.query(
+        'SELECT * FROM products ORDER BY sort_order ASC, id ASC'
+      );
+      res.json({ ok: true, products: refreshedRes.rows.map(mapProductRow) });
+    } catch (error) {
+      console.error('Reorder products failed:', error);
+      res.status(500).json({ error: 'Failed to reorder products' });
     }
   };
 
@@ -1731,6 +2061,7 @@ export function createApiRouter(): express.Router {
     }
   };
 
+  router.post('/admin/products/reorder', requirePermission('manage_products'), reorderProductsHandler);
   router.post('/admin/products', requirePermission('manage_products'), createProductHandler);
   router.patch('/admin/products/:id', requirePermission('manage_products'), updateProductHandler);
   router.put('/admin/products/:id', requirePermission('manage_products'), updateProductHandler);
@@ -2196,8 +2527,8 @@ export function createApiRouter(): express.Router {
         }
         roomCode = roomCode || `ROOM-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
         const createdRoom = await pool.query(
-          `INSERT INTO chat_rooms (room_code, user_id, customer_name, customer_phone, status)
-           VALUES ($1, $2, $3, $4, 'open')
+          `INSERT INTO chat_rooms (room_code, user_id, customer_name, customer_phone, status, customer_is_online, customer_last_seen_at)
+           VALUES ($1, $2, $3, $4, 'open', true, CURRENT_TIMESTAMP)
            RETURNING *`,
           [roomCode, req.authUser?.userId ?? null, customerName, customerPhone]
         );
@@ -2225,10 +2556,22 @@ export function createApiRouter(): express.Router {
         [room.id, requestedSenderType, senderName, messageText]
       );
 
-      await pool.query(
-        'UPDATE chat_rooms SET last_message_at = CURRENT_TIMESTAMP, status = $1 WHERE id = $2',
-        [requestedSenderType === 'customer' ? 'open' : room.status, room.id]
-      );
+      if (requestedSenderType === 'customer') {
+        await pool.query(
+          `UPDATE chat_rooms
+           SET last_message_at = CURRENT_TIMESTAMP,
+               status = 'open',
+               customer_is_online = true,
+               customer_last_seen_at = CURRENT_TIMESTAMP
+           WHERE id = $1`,
+          [room.id]
+        );
+      } else {
+        await pool.query(
+          'UPDATE chat_rooms SET last_message_at = CURRENT_TIMESTAMP, status = $1 WHERE id = $2',
+          [room.status, room.id]
+        );
+      }
 
       if (requestedSenderType === 'customer') {
         void createAndDispatchNotification({
@@ -2347,6 +2690,138 @@ export function createApiRouter(): express.Router {
     } catch (error) {
       console.error('Update chat room failed:', error);
       res.status(500).json({ error: 'Failed to update chat room' });
+    }
+  });
+
+  router.post(
+    '/chat/presence',
+    express.text({ type: 'text/plain', limit: '16kb' }),
+    async (req: AuthenticatedRequest, res) => {
+      try {
+        let payload: any = req.body;
+        if (typeof payload === 'string') {
+          try {
+            payload = JSON.parse(payload);
+          } catch {
+            payload = {};
+          }
+        }
+        const roomCode = sanitizeText(payload?.roomCode, 64);
+        const online = Boolean(payload?.online);
+        const pool = getPool();
+
+        let updatedCount = 0;
+        if (roomCode) {
+          const result = await pool.query(
+            `UPDATE chat_rooms
+             SET customer_is_online = $1,
+                 customer_last_seen_at = CURRENT_TIMESTAMP
+             WHERE room_code = $2
+             RETURNING room_code`,
+            [online, roomCode]
+          );
+          updatedCount = result.rows.length;
+        } else if (req.authUser) {
+          const result = await pool.query(
+            `UPDATE chat_rooms
+             SET customer_is_online = $1,
+                 customer_last_seen_at = CURRENT_TIMESTAMP
+             WHERE user_id = $2
+             RETURNING room_code`,
+            [online, req.authUser.userId]
+          );
+          updatedCount = result.rows.length;
+        }
+
+        res.json({ ok: true, roomCode, online, updatedCount });
+      } catch (error) {
+        console.error('Chat presence update failed:', error);
+        res.status(500).json({ error: 'Failed to update chat presence' });
+      }
+    }
+  );
+
+  router.post('/admin/chat/rooms/bulk-status', requirePermission('manage_chat'), async (req, res) => {
+    try {
+      const rawCodes = Array.isArray(req.body?.roomCodes) ? req.body.roomCodes : [];
+      const roomCodes = Array.from(
+        new Set(rawCodes.map((c: unknown) => sanitizeText(c, 64)).filter(Boolean))
+      ).slice(0, 100) as string[];
+      if (roomCodes.length === 0) {
+        res.status(400).json({ error: 'Select at least one chat room.' });
+        return;
+      }
+      const status = req.body?.status === 'closed' ? 'closed' : 'open';
+      const pool = getPool();
+      const placeholders = roomCodes.map((_, idx) => `$${idx + 2}`).join(', ');
+      const result = await pool.query(
+        `UPDATE chat_rooms SET status = $1 WHERE room_code IN (${placeholders}) RETURNING room_code`,
+        [status, ...roomCodes]
+      );
+      res.json({ ok: true, status, updatedCount: result.rows.length });
+    } catch (error) {
+      console.error('Bulk update chat rooms failed:', error);
+      res.status(500).json({ error: 'Failed to update selected chat rooms' });
+    }
+  });
+
+  router.post('/admin/chat/rooms/bulk-delete', requirePermission('manage_chat'), async (req, res) => {
+    try {
+      const rawCodes = Array.isArray(req.body?.roomCodes) ? req.body.roomCodes : [];
+      const roomCodes = Array.from(
+        new Set(rawCodes.map((c: unknown) => sanitizeText(c, 64)).filter(Boolean))
+      ).slice(0, 100) as string[];
+      if (roomCodes.length === 0) {
+        res.status(400).json({ error: 'Select at least one chat room.' });
+        return;
+      }
+      const pool = getPool();
+      const codePlaceholders = roomCodes.map((_, idx) => `$${idx + 1}`).join(', ');
+      const matchingRooms = await pool.query<{ id: number }>(
+        `SELECT id FROM chat_rooms WHERE room_code IN (${codePlaceholders})`,
+        roomCodes
+      );
+      const roomIds = matchingRooms.rows.map((r) => r.id);
+      if (roomIds.length === 0) {
+        res.json({ ok: true, deletedCount: 0 });
+        return;
+      }
+      const idPlaceholders = roomIds.map((_, idx) => `$${idx + 1}`).join(', ');
+      await pool.query(`DELETE FROM chat_messages WHERE room_id IN (${idPlaceholders})`, roomIds);
+      const deleted = await pool.query(
+        `DELETE FROM chat_rooms WHERE id IN (${idPlaceholders}) RETURNING id`,
+        roomIds
+      );
+      res.json({ ok: true, deletedCount: deleted.rows.length });
+    } catch (error) {
+      console.error('Bulk delete chat rooms failed:', error);
+      res.status(500).json({ error: 'Failed to delete selected chat rooms' });
+    }
+  });
+
+  router.delete('/admin/chat/rooms/:roomCode', requirePermission('manage_chat'), async (req, res) => {
+    try {
+      const roomCode = sanitizeText(req.params.roomCode, 64);
+      if (!roomCode) {
+        res.status(400).json({ error: 'Invalid room code.' });
+        return;
+      }
+      const pool = getPool();
+      const roomRes = await pool.query<{ id: number }>(
+        'SELECT id FROM chat_rooms WHERE room_code = $1',
+        [roomCode]
+      );
+      if (roomRes.rows.length === 0) {
+        res.status(404).json({ error: 'Chat room not found' });
+        return;
+      }
+      const roomId = roomRes.rows[0].id;
+      await pool.query('DELETE FROM chat_messages WHERE room_id = $1', [roomId]);
+      await pool.query('DELETE FROM chat_rooms WHERE id = $1', [roomId]);
+      res.json({ ok: true, deletedCount: 1 });
+    } catch (error) {
+      console.error('Delete chat room failed:', error);
+      res.status(500).json({ error: 'Failed to delete chat room' });
     }
   });
 

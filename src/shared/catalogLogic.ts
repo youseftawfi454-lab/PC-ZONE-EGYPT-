@@ -1,3 +1,5 @@
+import type { ProductSpecRow } from './specSheet.ts';
+
 export type ProductCategory =
   | 'laptops'
   | 'desktops'
@@ -41,6 +43,7 @@ export interface Product {
   name_ar: string;
   specs_en: string;
   specs_ar: string;
+  spec_rows?: ProductSpecRow[];
   category: ProductCategory;
   brand: string;
   condition: 'New' | 'Used';
@@ -60,6 +63,7 @@ export interface Product {
   gaming_score?: number;
   productivity_score?: number;
   performance_tier?: string;
+  sort_order?: number;
   created_at?: string;
 }
 
@@ -154,6 +158,26 @@ export function formatEgpPrice(amount: number): string {
 export function isValidEgyptianPhone(phone: string): boolean {
   const cleaned = phone.replace(/[\s-]/g, '');
   return /^(\+20|0020|0)?1[0125][0-9]{8}$/.test(cleaned);
+}
+
+export function buildWhatsAppUrl(phone: string, customerName?: string): string | null {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (digits.length < 8) return null;
+
+  let waDigits = digits;
+  if (digits.startsWith('0020')) {
+    waDigits = `20${digits.slice(4)}`;
+  } else if (digits.startsWith('0')) {
+    waDigits = `20${digits.slice(1)}`;
+  } else if (digits.startsWith('1') && digits.length === 10) {
+    waDigits = `20${digits}`;
+  }
+
+  const cleanName = sanitizeText(customerName || '', 80);
+  const greeting = cleanName
+    ? `مرحباً ${cleanName}، نتواصل معك من متجر PC Zone بخصوص طلبك أو استفسارك.`
+    : 'مرحباً، نتواصل معك من متجر PC Zone.';
+  return `https://wa.me/${waDigits}?text=${encodeURIComponent(greeting)}`;
 }
 
 export function calculateOrderTotals(
@@ -314,7 +338,7 @@ export const DRAWER_CATEGORIES: DrawerCategoryItem[] = [
       id: 'gpus',
       labelAr: 'كروت شاشة',
       labelEn: 'GPUs',
-      categories: ['hardware'],
+      categories: ['vga', 'hardware'],
       keywords: ['rtx', 'gtx', 'radeon', 'rx ', 'quadro', 'geforce', 'graphics', 'كارت شاشة', 'gpu'],
     },
     children: [
@@ -326,7 +350,7 @@ export const DRAWER_CATEGORIES: DrawerCategoryItem[] = [
           id: 'gpus-amd',
           labelAr: 'كروت شاشة · AMD',
           labelEn: 'GPUs · AMD',
-          categories: ['hardware'],
+          categories: ['vga', 'hardware'],
           keywords: ['rtx', 'gtx', 'radeon', 'rx ', 'quadro', 'geforce', 'graphics', 'كارت شاشة', 'gpu'],
           subKeywords: ['amd', 'radeon', 'rx '],
         },
@@ -339,7 +363,7 @@ export const DRAWER_CATEGORIES: DrawerCategoryItem[] = [
           id: 'gpus-nvidia',
           labelAr: 'كروت شاشة · Nvidia',
           labelEn: 'GPUs · Nvidia',
-          categories: ['hardware'],
+          categories: ['vga', 'hardware'],
           keywords: ['rtx', 'gtx', 'radeon', 'rx ', 'quadro', 'geforce', 'graphics', 'كارت شاشة', 'gpu'],
           subKeywords: ['nvidia', 'geforce', 'rtx', 'gtx', 'quadro'],
         },
@@ -564,7 +588,7 @@ export const DRAWER_CATEGORIES: DrawerCategoryItem[] = [
       id: 'cpus',
       labelAr: 'معالجات',
       labelEn: 'CPUs',
-      categories: ['hardware'],
+      categories: ['cpus', 'hardware'],
       keywords: ['processor', 'cpu', 'core i3', 'core i5', 'core i7', 'core i9', 'ryzen', 'xeon', 'معالج', 'معالجات'],
     },
     children: [
@@ -576,7 +600,7 @@ export const DRAWER_CATEGORIES: DrawerCategoryItem[] = [
           id: 'cpus-intel',
           labelAr: 'معالجات · Intel',
           labelEn: 'CPUs · Intel',
-          categories: ['hardware'],
+          categories: ['cpus', 'hardware'],
           keywords: ['processor', 'cpu', 'core i3', 'core i5', 'core i7', 'core i9', 'xeon', 'معالج'],
           subKeywords: ['intel', 'core i', 'xeon', 'lga'],
         },
@@ -589,7 +613,7 @@ export const DRAWER_CATEGORIES: DrawerCategoryItem[] = [
           id: 'cpus-amd',
           labelAr: 'معالجات · AMD Ryzen',
           labelEn: 'CPUs · AMD Ryzen',
-          categories: ['hardware'],
+          categories: ['cpus', 'hardware'],
           keywords: ['processor', 'cpu', 'ryzen', 'معالج'],
           subKeywords: ['amd', 'ryzen', 'am4', 'am5'],
         },
@@ -603,7 +627,9 @@ export function matchesDrawerFilter(product: Product, drawerFilter?: DrawerFilte
   if (drawerFilter.categories && drawerFilter.categories.length > 0) {
     if (!drawerFilter.categories.includes(product.category)) return false;
   }
-  const hay = `${product.name_en} ${product.name_ar} ${product.specs_en} ${product.specs_ar} ${product.brand} ${product.model_tag} ${product.sku} ${product.cpu || ''} ${product.gpu || ''}`.toLowerCase();
+  const plainSpecsEn = String(product.specs_en || '').replace(/<[^>]+>/g, ' ');
+  const plainSpecsAr = String(product.specs_ar || '').replace(/<[^>]+>/g, ' ');
+  const hay = `${product.name_en} ${product.name_ar} ${plainSpecsEn} ${plainSpecsAr} ${product.brand} ${product.model_tag} ${product.sku} ${product.cpu || ''} ${product.gpu || ''}`.toLowerCase();
   if (drawerFilter.keywords && drawerFilter.keywords.length > 0) {
     if (!drawerFilter.keywords.some((kw) => hay.includes(kw.toLowerCase()))) {
       return false;
@@ -642,7 +668,9 @@ export function filterAndSortProducts(
       return false;
     }
     if (q) {
-      const hay = `${p.name_en} ${p.name_ar} ${p.specs_en} ${p.specs_ar} ${p.brand} ${p.model_tag} ${p.sku} ${p.cpu || ''} ${p.gpu || ''}`.toLowerCase();
+      const plainSpecsEn = String(p.specs_en || '').replace(/<[^>]+>/g, ' ');
+      const plainSpecsAr = String(p.specs_ar || '').replace(/<[^>]+>/g, ' ');
+      const hay = `${p.name_en} ${p.name_ar} ${plainSpecsEn} ${plainSpecsAr} ${p.brand} ${p.model_tag} ${p.sku} ${p.cpu || ''} ${p.gpu || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
@@ -654,7 +682,9 @@ export function filterAndSortProducts(
   if (options.sort === 'price_desc') {
     return [...filtered].sort((a, b) => b.price_egp - a.price_egp);
   }
-  return [...filtered].sort((a, b) => Number(b.featured) - Number(a.featured) || a.id - b.id);
+  return [...filtered].sort(
+    (a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0) || Number(b.featured) - Number(a.featured) || a.id - b.id
+  );
 }
 
 export interface AppRoute {

@@ -3,6 +3,7 @@ import { Gauge, Monitor, ShoppingCart, Trash2, X } from 'lucide-react';
 import { TEXT, type Lang } from '../i18n/translations.ts';
 import { estimateHardwareBenchmark, getTierLabel } from '../shared/benchmarkLogic.ts';
 import { formatEgpPrice, getPrimaryProductImage, type Product } from '../shared/catalogLogic.ts';
+import { stripHtmlTags } from '../shared/richText.ts';
 
 const SafeThumb: React.FC<{ src?: string; alt: string; className?: string }> = ({
   src,
@@ -340,8 +341,8 @@ export const CompareWishlistModal: React.FC<CompareWishlistModalProps> = ({
                       {lang === 'ar' ? 'المواصفات التقنية' : 'Key Specs'}
                     </td>
                     {items.map((p) => (
-                      <td key={p.id} className="py-3 px-3 text-xs leading-relaxed">
-                        {lang === 'ar' ? p.specs_ar : p.specs_en}
+                      <td key={p.id} className="py-3 px-3 text-xs leading-relaxed whitespace-pre-line">
+                        {stripHtmlTags(lang === 'ar' ? p.specs_ar : p.specs_en)}
                       </td>
                     ))}
                   </tr>

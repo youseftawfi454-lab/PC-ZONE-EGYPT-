@@ -100,6 +100,7 @@ export const Header: React.FC<HeaderProps> = ({
   onToggleInStockOnly,
   siteSettings = DEFAULT_SITE_SETTINGS,
   dynamicCategories = [],
+  dynamicPages = [],
   onNavigatePage,
   notifications = [],
   unreadNotifCount = 0,
@@ -152,20 +153,48 @@ export const Header: React.FC<HeaderProps> = ({
   const handleSelectCat = (cat: ProductCategory | 'all') => {
     onSelectDrawerFilter?.(null);
     onSelectCategory(cat);
-    onNavigateView('store');
     setCategoriesOpen(false);
   };
 
-  const handleSelectDrawerItem = (filter: DrawerFilterSelection) => {
-    if (filter.id === 'laptops' || filter.id === 'monitors') {
+  const handleSelectDrawerItem = (filter: DrawerFilterSelection, parentCat?: string) => {
+    if (['laptops', 'monitors', 'cpus', 'desktops', 'hardware', 'workstations', 'all_in_one', 'accessories'].includes(filter.id)) {
       onSelectDrawerFilter?.(null);
       onSelectCategory(filter.id as ProductCategory);
+    } else if (filter.id === 'gpus' || filter.id === 'vga') {
+      onSelectDrawerFilter?.(null);
+      onSelectCategory('vga');
+    } else if (filter.id === 'prebuilt') {
+      onSelectDrawerFilter?.(null);
+      onSelectCategory('desktops');
     } else {
-      onSelectCategory('all');
+      if (parentCat) {
+        onSelectCategory(parentCat as ProductCategory);
+      }
       onSelectDrawerFilter?.(filter);
     }
-    onNavigateView('store');
     setMenuOpen(false);
+  };
+
+  const getCategoryChildren = (slug: string) => {
+    const s = String(slug || '').toLowerCase();
+    if (s === 'vga' || s === 'gpus') {
+      return DRAWER_CATEGORIES.find((d) => d.id === 'gpus')?.children;
+    }
+    if (s === 'cpus' || s === 'processors') {
+      return DRAWER_CATEGORIES.find((d) => d.id === 'cpus')?.children;
+    }
+    if (s === 'desktops') {
+      return DRAWER_CATEGORIES.find((d) => d.id === 'prebuilt')?.children;
+    }
+    if (s === 'hardware') {
+      return DRAWER_CATEGORIES.filter((d) => ['storage_ram', 'motherboards', 'psu_cases'].includes(d.id)).map((d) => ({
+        id: d.id,
+        labelAr: d.labelAr,
+        labelEn: d.labelEn,
+        filter: d.filter,
+      }));
+    }
+    return undefined;
   };
 
   const toggleDrawerExpand = (catId: string) => {
@@ -723,6 +752,29 @@ export const Header: React.FC<HeaderProps> = ({
                 aria-label={lang === 'ar' ? 'فئات المتجر' : 'Store categories'}
                 className="flex-1 overflow-y-auto divide-y divide-white/10"
               >
+                {/* All Products Quick Filter */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSelectDrawerFilter?.(null);
+                    onSelectCategory('all');
+                    setMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between px-5 py-3.5 text-sm font-bold transition-colors cursor-pointer ${
+                    selectedCategory === 'all' && !drawerFilter
+                      ? 'bg-[#1CA3EC]/25 text-[#1CA3EC] border-s-4 border-[#1CA3EC]'
+                      : 'text-white/95 hover:bg-white/10'
+                  }`}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <LayoutGrid className="w-4 h-4 text-[#1CA3EC] shrink-0" />
+                    <span>{t.allProducts}</span>
+                  </span>
+                  {selectedCategory === 'all' && !drawerFilter && (
+                    <span className="w-2 h-2 rounded-full bg-[#1CA3EC]" />
+                  )}
+                </button>
+
                 {pcBuilderEnabled && (
                   <button
                     type="button"
@@ -744,35 +796,47 @@ export const Header: React.FC<HeaderProps> = ({
                   </button>
                 )}
 
-                {DRAWER_CATEGORIES.map((cat) => {
-                  const hasChildren = Boolean(cat.children && cat.children.length > 0);
-                  const isExpanded = Boolean(expandedCats[cat.id]);
-                  const isActiveParent =
-                    drawerFilter?.id === cat.id || (cat.id === selectedCategory && !drawerFilter);
+                {/* Dynamic categories synchronized with /admin/categories */}
+                {mergedCategoriesList.map((cat) => {
+                  const children = getCategoryChildren(cat.slug);
+                  const hasChildren = Boolean(children && children.length > 0);
+                  const isExpanded = Boolean(expandedCats[cat.slug]);
+                  const isActiveCategory =
+                    (selectedCategory === cat.slug && !drawerFilter) ||
+                    (!drawerFilter && selectedCategory === cat.filter_category) ||
+                    (cat.slug === 'vga' && selectedCategory === 'vga' && !drawerFilter) ||
+                    (cat.slug === 'cpus' && selectedCategory === 'cpus' && !drawerFilter);
 
                   return (
-                    <div key={cat.id}>
+                    <div key={cat.slug} className="transition-colors">
                       <div className="flex items-stretch min-h-[48px]">
                         <button
                           type="button"
-                          onClick={() => handleSelectDrawerItem(cat.filter)}
-                          className={`flex-1 text-start px-5 py-3 text-sm font-semibold transition-colors cursor-pointer ${
-                            isActiveParent
-                              ? 'text-[#1CA3EC] bg-white/10'
-                              : 'text-white/95 hover:bg-white/5'
+                          onClick={() => {
+                            onSelectDrawerFilter?.(null);
+                            onSelectCategory(cat.slug as ProductCategory);
+                            setMenuOpen(false);
+                          }}
+                          className={`flex-1 flex items-center justify-between text-start px-5 py-3 text-sm font-semibold transition-colors cursor-pointer ${
+                            isActiveCategory
+                              ? 'bg-[#1CA3EC]/25 text-[#1CA3EC] font-extrabold border-s-4 border-[#1CA3EC]'
+                              : 'text-white/95 hover:bg-white/10'
                           }`}
                         >
-                          {lang === 'ar' ? cat.labelAr : cat.labelEn}
+                          <span>{lang === 'ar' ? cat.name_ar : cat.name_en}</span>
+                          {isActiveCategory && (
+                            <span className="w-2 h-2 rounded-full bg-[#1CA3EC]" />
+                          )}
                         </button>
                         {hasChildren && (
                           <button
                             type="button"
-                            onClick={() => toggleDrawerExpand(cat.id)}
+                            onClick={() => toggleDrawerExpand(cat.slug)}
                             aria-expanded={isExpanded}
                             aria-label={
                               lang === 'ar'
-                                ? `${isExpanded ? 'إخفاء' : 'عرض'} أقسام ${cat.labelAr}`
-                                : `${isExpanded ? 'Collapse' : 'Expand'} ${cat.labelEn}`
+                                ? `${isExpanded ? 'إخفاء' : 'عرض'} أقسام ${cat.name_ar}`
+                                : `${isExpanded ? 'Collapse' : 'Expand'} ${cat.name_en}`
                             }
                             className={`w-12 shrink-0 flex items-center justify-center transition-colors cursor-pointer ${
                               isExpanded ? 'bg-[#1CA3EC] text-white' : 'text-white/80 hover:bg-white/10'
@@ -791,20 +855,27 @@ export const Header: React.FC<HeaderProps> = ({
 
                       {hasChildren && isExpanded && (
                         <div className="bg-[#112238] divide-y divide-white/5 border-t border-white/10">
-                          {cat.children!.map((child) => {
+                          {children!.map((child) => {
                             const isActiveChild = drawerFilter?.id === child.id;
                             return (
                               <button
                                 key={child.id}
                                 type="button"
-                                onClick={() => handleSelectDrawerItem(child.filter)}
-                                className={`w-full text-start px-7 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+                                onClick={() => {
+                                  onSelectCategory(cat.slug as ProductCategory);
+                                  onSelectDrawerFilter?.(child.filter);
+                                  setMenuOpen(false);
+                                }}
+                                className={`w-full flex items-center justify-between text-start px-7 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
                                   isActiveChild
-                                    ? 'text-[#1CA3EC] font-bold bg-white/10'
+                                    ? 'text-[#1CA3EC] font-bold bg-[#1CA3EC]/15 border-s-2 border-[#1CA3EC]'
                                     : 'text-sky-100/80 hover:bg-white/5 hover:text-white'
                                 }`}
                               >
-                                {lang === 'ar' ? child.labelAr : child.labelEn}
+                                <span>{lang === 'ar' ? child.labelAr : child.labelEn}</span>
+                                {isActiveChild && (
+                                  <span className="w-2 h-2 rounded-full bg-[#1CA3EC]" />
+                                )}
                               </button>
                             );
                           })}
@@ -816,6 +887,7 @@ export const Header: React.FC<HeaderProps> = ({
               </nav>
             ) : (
               <div className="flex-1 overflow-y-auto divide-y divide-white/10">
+                {/* Home link */}
                 <button
                   type="button"
                   onClick={() => {
@@ -824,10 +896,19 @@ export const Header: React.FC<HeaderProps> = ({
                     onNavigateView('store');
                     setMenuOpen(false);
                   }}
-                  className="w-full flex items-center justify-between px-5 py-3.5 text-sm font-semibold text-white hover:bg-white/10 cursor-pointer"
+                  className={`w-full flex items-center justify-between px-5 py-3.5 text-sm font-semibold transition-colors cursor-pointer ${
+                    activeView === 'store' && selectedCategory === 'all' && !drawerFilter
+                      ? 'bg-[#1CA3EC]/25 text-[#1CA3EC] border-s-4 border-[#1CA3EC]'
+                      : 'text-white hover:bg-white/10'
+                  }`}
                 >
-                  <span>{t.home}</span>
-                  <Home className="w-4 h-4 text-[#1CA3EC]" />
+                  <span className="flex items-center gap-2.5">
+                    <Home className="w-4 h-4 text-[#1CA3EC]" />
+                    <span>{t.home}</span>
+                  </span>
+                  {activeView === 'store' && selectedCategory === 'all' && !drawerFilter && (
+                    <span className="w-2 h-2 rounded-full bg-[#1CA3EC]" />
+                  )}
                 </button>
 
                 {pcBuilderEnabled && (
@@ -839,68 +920,171 @@ export const Header: React.FC<HeaderProps> = ({
                     }}
                     className="w-full flex items-center justify-between px-5 py-3.5 text-sm font-semibold text-white hover:bg-white/10 cursor-pointer"
                   >
-                    <span>{lang === 'ar' ? 'صانع التجميعات' : 'PC Builder'}</span>
-                    <Cpu className="w-4 h-4 text-[#1CA3EC]" />
+                    <span className="flex items-center gap-2.5">
+                      <Cpu className="w-4 h-4 text-[#1CA3EC]" />
+                      <span>{lang === 'ar' ? 'صانع التجميعات' : 'PC Builder'}</span>
+                    </span>
+                    <ChevronLeft className="w-4 h-4 text-sky-200 rtl:rotate-0 ltr:rotate-180" />
                   </button>
                 )}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    onOpenWishlist();
-                    setMenuOpen(false);
-                  }}
-                  className="w-full flex items-center justify-between px-5 py-3.5 text-sm font-semibold text-white hover:bg-white/10 cursor-pointer"
-                >
-                  <span>
-                    {t.wishlist} ({wishlistCount})
-                  </span>
-                  <Heart className="w-4 h-4 text-rose-400" />
-                </button>
+                {/* Store Navigation Items configured in /admin/navigation */}
+                {navItems.length > 0 && (
+                  <div className="py-1">
+                    <div className="px-5 py-2 text-[11px] font-bold uppercase tracking-wider text-sky-300">
+                      {lang === 'ar' ? 'أقسام المتجر السريعة' : 'Quick Navigation'}
+                    </div>
+                    {navItems.map((item) => {
+                      const label = lang === 'ar' ? item.label_ar : item.label_en;
+                      const isItemActive = item.type === 'category' && selectedCategory === item.target;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            if (item.type === 'pc_builder') {
+                              onOpenPCBuilder();
+                            } else if (item.type === 'category') {
+                              onSelectDrawerFilter?.(null);
+                              onSelectCategory(item.target as ProductCategory);
+                            } else if (item.type === 'page') {
+                              onNavigatePage?.(item.target);
+                            } else if (item.target.startsWith('http')) {
+                              window.location.assign(item.target);
+                            } else if (item.target.startsWith('/page/')) {
+                              onNavigatePage?.(item.target.replace(/^\/page\//, ''));
+                            } else if (item.target.startsWith('/category/')) {
+                              onSelectDrawerFilter?.(null);
+                              onSelectCategory(item.target.replace(/^\/category\//, '') as ProductCategory);
+                            } else {
+                              onSelectDrawerFilter?.(null);
+                              onSelectCategory(item.target as ProductCategory);
+                            }
+                            setMenuOpen(false);
+                          }}
+                          className={`w-full flex items-center justify-between px-5 py-2.5 text-sm font-semibold transition-colors cursor-pointer ${
+                            isItemActive
+                              ? 'bg-[#1CA3EC]/25 text-[#1CA3EC] border-s-4 border-[#1CA3EC]'
+                              : 'text-white/90 hover:bg-white/10'
+                          }`}
+                        >
+                          <span>{label}</span>
+                          <ChevronLeft className="w-4 h-4 text-sky-300/70 rtl:rotate-0 ltr:rotate-180" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    onOpenCompare();
-                    setMenuOpen(false);
-                  }}
-                  className="w-full flex items-center justify-between px-5 py-3.5 text-sm font-semibold text-white hover:bg-white/10 cursor-pointer"
-                >
-                  <span>
-                    {t.compare} ({compareCount})
-                  </span>
-                  <Layers className="w-4 h-4 text-[#1CA3EC]" />
-                </button>
+                {/* Dynamic Store Pages from /admin/pages (Visual Builder) */}
+                {dynamicPages && dynamicPages.length > 0 && (
+                  <div className="py-1">
+                    <div className="px-5 py-2 text-[11px] font-bold uppercase tracking-wider text-[#1CA3EC]">
+                      {lang === 'ar' ? 'صفحات المتجر والمعلومات' : 'Store Pages & Info'}
+                    </div>
+                    {dynamicPages.map((page) => (
+                      <button
+                        key={page.id}
+                        type="button"
+                        onClick={() => {
+                          onNavigatePage?.(page.slug);
+                          setMenuOpen(false);
+                        }}
+                        className="w-full flex items-center justify-between px-5 py-2 text-sm font-medium text-sky-100 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+                      >
+                        <span>{lang === 'ar' ? page.title_ar : page.title_en}</span>
+                        <ChevronLeft className="w-4 h-4 text-sky-300/70 rtl:rotate-0 ltr:rotate-180" />
+                      </button>
+                    ))}
+                  </div>
+                )}
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    onOpenCart();
-                    setMenuOpen(false);
-                  }}
-                  className="w-full flex items-center justify-between px-5 py-3.5 text-sm font-semibold text-white hover:bg-white/10 cursor-pointer"
-                >
-                  <span>
-                    {t.cart} ({cartCount})
-                  </span>
-                  <ShoppingCart className="w-4 h-4 text-[#1CA3EC]" />
-                </button>
+                {/* Quick actions: Wishlist, Compare, Cart, Account, Admin */}
+                <div className="py-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenWishlist();
+                      setMenuOpen(false);
+                    }}
+                    className="w-full flex items-center justify-between px-5 py-3 text-sm font-semibold text-white hover:bg-white/10 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Heart className="w-4 h-4 text-rose-400" />
+                      <span>{t.wishlist}</span>
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-rose-500/20 text-rose-300 tabular-nums">
+                      {wishlistCount}
+                    </span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (user && onNavigateAccount) {
-                      onNavigateAccount();
-                    } else {
-                      onOpenAuth();
-                    }
-                    setMenuOpen(false);
-                  }}
-                  className="w-full flex items-center justify-between px-5 py-3.5 text-sm font-semibold text-white hover:bg-white/10 cursor-pointer"
-                >
-                  <span>{user ? `${t.myAccount} (${user.name})` : t.login}</span>
-                  <User className="w-4 h-4 text-[#1CA3EC]" />
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenCompare();
+                      setMenuOpen(false);
+                    }}
+                    className="w-full flex items-center justify-between px-5 py-3 text-sm font-semibold text-white hover:bg-white/10 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Layers className="w-4 h-4 text-[#1CA3EC]" />
+                      <span>{t.compare}</span>
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-sky-500/20 text-sky-300 tabular-nums">
+                      {compareCount}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenCart();
+                      setMenuOpen(false);
+                    }}
+                    className="w-full flex items-center justify-between px-5 py-3 text-sm font-semibold text-white hover:bg-white/10 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <ShoppingCart className="w-4 h-4 text-[#1CA3EC]" />
+                      <span>{t.cart}</span>
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-sky-500/20 text-sky-300 tabular-nums">
+                      {cartCount}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (user && onNavigateAccount) {
+                        onNavigateAccount();
+                      } else {
+                        onOpenAuth();
+                      }
+                      setMenuOpen(false);
+                    }}
+                    className="w-full flex items-center justify-between px-5 py-3 text-sm font-semibold text-white hover:bg-white/10 cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <User className="w-4 h-4 text-[#1CA3EC]" />
+                      <span>{user ? `${t.myAccount} (${user.name})` : t.login}</span>
+                    </span>
+                    <ChevronLeft className="w-4 h-4 text-sky-300/70 rtl:rotate-0 ltr:rotate-180" />
+                  </button>
+
+                  {user?.role === 'admin' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onNavigateView('admin');
+                        setMenuOpen(false);
+                      }}
+                      className="w-full flex items-center justify-between px-5 py-3 text-sm font-extrabold text-[#1CA3EC] bg-white/5 hover:bg-white/10 cursor-pointer"
+                    >
+                      <span>{lang === 'ar' ? 'لوحة التحكم (الإدارة)' : 'Admin Dashboard'}</span>
+                      <ChevronLeft className="w-4 h-4 text-[#1CA3EC] rtl:rotate-0 ltr:rotate-180" />
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 

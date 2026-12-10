@@ -260,3 +260,76 @@ test('parseAdminSection resolves separated admin sub-routes cleanly', () => {
   assert.equal(parseAdminSection('/admin', '?tab=messages'), 'messages');
 });
 
+test('buildWhatsAppUrl formats Egyptian local and international phone numbers cleanly', async () => {
+  const { buildWhatsAppUrl } = await import('./catalogLogic.ts');
+  const urlLocal = buildWhatsAppUrl('01012345678', 'أحمد');
+  assert.ok(urlLocal?.startsWith('https://wa.me/201012345678?text='));
+  const urlIntl = buildWhatsAppUrl('+20 112-345-6789', 'Mohamed');
+  assert.ok(urlIntl?.startsWith('https://wa.me/201123456789?text='));
+  assert.equal(buildWhatsAppUrl('123', 'Bad'), null);
+});
+
+test('filterAndSortProducts honors admin sort_order ascending by default', () => {
+  const sample: Product[] = [
+    {
+      id: 1,
+      sku: 'C1',
+      name_en: 'CPU First ID Low Priority',
+      name_ar: 'معالج 1',
+      specs_en: 'LGA1700',
+      specs_ar: 'LGA1700',
+      category: 'cpus',
+      brand: 'Intel',
+      condition: 'New',
+      model_tag: '14400F',
+      price_egp: 9500,
+      in_stock: true,
+      customizable: false,
+      image_url: '/a.jpg',
+      featured: true,
+      sort_order: 30,
+    },
+    {
+      id: 2,
+      sku: 'C2',
+      name_en: 'CPU Second ID High Priority',
+      name_ar: 'معالج 2',
+      specs_en: 'LGA1700',
+      specs_ar: 'LGA1700',
+      category: 'cpus',
+      brand: 'Intel',
+      condition: 'New',
+      model_tag: '14700',
+      price_egp: 19500,
+      in_stock: true,
+      customizable: false,
+      image_url: '/b.jpg',
+      featured: false,
+      sort_order: 10,
+    },
+    {
+      id: 3,
+      sku: 'C3',
+      name_en: 'CPU Third ID Mid Priority',
+      name_ar: 'معالج 3',
+      specs_en: 'AM5',
+      specs_ar: 'AM5',
+      category: 'cpus',
+      brand: 'AMD',
+      condition: 'New',
+      model_tag: '7800X3D',
+      price_egp: 22900,
+      in_stock: true,
+      customizable: false,
+      image_url: '/c.jpg',
+      featured: false,
+      sort_order: 20,
+    },
+  ];
+
+  assert.deepEqual(
+    filterAndSortProducts(sample, { category: 'cpus', sort: 'featured' }).map((p) => p.sku),
+    ['C2', 'C3', 'C1']
+  );
+});
+

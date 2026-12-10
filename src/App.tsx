@@ -483,11 +483,8 @@ export default function App() {
   const filteredProducts = useMemo(() => {
     const dynamicCatObj =
       selectedCategory !== 'all'
-        ? dynamicCategories.find(
-            (c) =>
-              c.slug.toLowerCase() === String(selectedCategory).toLowerCase() ||
-              c.filter_category.toLowerCase() === String(selectedCategory).toLowerCase()
-          )
+        ? (dynamicCategories.find((c) => c.slug.toLowerCase() === String(selectedCategory).toLowerCase()) ||
+           dynamicCategories.find((c) => c.filter_category.toLowerCase() === String(selectedCategory).toLowerCase()))
         : undefined;
 
     const useDynamicMatch = Boolean(dynamicCatObj && !drawerFilter);
@@ -665,7 +662,7 @@ export default function App() {
           onNavigateView={(view) => {
             if (view === 'admin') navigateToAdmin();
             else if (view === 'account') navigateToAccount();
-            else navigateToStore(true);
+            else navigateToStore(false);
           }}
           categoryCounts={categoryCounts}
           onOpenPCBuilder={handleOpenPCBuilder}
@@ -801,6 +798,7 @@ export default function App() {
               allProducts={products}
               loading={routeProductLoading || productsLoading}
               lang={lang}
+              user={user}
               wishlistIds={wishlistIds}
               compareIds={compareIds}
               onBackToStore={() => navigateToStore(true)}

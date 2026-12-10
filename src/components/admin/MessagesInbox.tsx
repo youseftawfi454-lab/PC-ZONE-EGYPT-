@@ -1,13 +1,24 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  Calendar,
+  CheckCircle2,
+  Eye,
   MessageSquare,
   RefreshCw,
   Search,
   Send,
+  Trash2,
   X,
+  XCircle,
 } from 'lucide-react';
 import { apiFetch, type ChatMessage, type ChatRoom } from '../../lib/api.ts';
+import {
+  CHAT_TIME_FILTER_OPTIONS,
+  isCustomerOnline,
+  matchesChatTimeRange,
+  type ChatTimeRangeFilter,
+} from '../../shared/chatLogic.ts';
 
 interface MessagesInboxProps {
   staffDisplayName?: string;
@@ -26,11 +37,17 @@ export const MessagesInbox: React.FC<MessagesInboxProps> = ({
   const [selectedRoomCode, setSelectedRoomCode] = useState(initialRoomCode || '');
   const [roomMessages, setRoomMessages] = useState<ChatMessage[]>([]);
   const [statusFilter, setStatusFilter] = useState<'all' | 'open' | 'closed'>('all');
+  const [timeFilter, setTimeFilter] = useState<ChatTimeRangeFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [staffReply, setStaffReply] = useState('');
   const [loadingRooms, setLoadingRooms] = useState(false);
   const [sendingReply, setSendingReply] = useState(false);
+  const [selectedRoomCodes, setSelectedRoomCodes] = useState<string[]>([]);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [bulkWorking, setBulkWorking] = useState(false);
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const [errorMsg, setErrorMsg] = useState('');
+  const [statusMsg, setStatusMsg] = useState('');
 
   useEffect(() => {
     if (initialRoomCode) {
@@ -44,7 +61,14 @@ export const MessagesInbox: React.FC<MessagesInboxProps> = ({
       const res = await apiFetch<{ rooms: ChatRoom[] }>('/api/chat/rooms');
       const list = Array.isArray(res?.rooms) ? res.rooms : [];
       setRooms(list);
-      setSelectedRoomCode((prev) => prev || list[0]?.room_code || '');
+      setNowTick(Date.now());
+      setSelectedRoomCode((prev) => {
+        if (prev && list.some((r) => r.room_code === prev)) return prev;
+        return list[0]?.room_code || '';
+      });
+      setSelectedRoomCodes((prev) =>
+        prev.filter((code) => list.some((r) => r.room_code === code))
+      );
     } catch (err: any) {
       if (onAuthError && err?.status === 401) {
         await onAuthError(err, 'انتهت الجلسة.');
@@ -58,7 +82,10 @@ export const MessagesInbox: React.FC<MessagesInboxProps> = ({
 
   const loadRoomMessages = useCallback(
     async (code: string) => {
-      if (!code) return;
+      if (!code) {
+        setRoomMessages([]);
+        return;
+      }
       try {
         const res = await apiFetch<{ messages: ChatMessage[] }>(
           `/api/chat/messages?roomCode=${encodeURIComponent(code)}`
@@ -80,11 +107,14 @@ export const MessagesInbox: React.FC<MessagesInboxProps> = ({
   useEffect(() => {
     if (selectedRoomCode) {
       void loadRoomMessages(selectedRoomCode);
+    } else {
+      setRoomMessages([]);
     }
   }, [selectedRoomCode, loadRoomMessages]);
 
   useEffect(() => {
     const timer = window.setInterval(() => {
+      setNowTick(Date.now());
       void loadChatRooms();
       if (selectedRoomCode) void loadRoomMessages(selectedRoomCode);
     }, 3000);
@@ -144,6 +174,61 @@ export const MessagesInbox: React.FC<MessagesInboxProps> = ({
     }
   };
 
+  const handleBulkStatus = async (status: 'open' | 'closed') => {
+    if (selectedRoomCodes.length === 0 || bulkWorking) return;
+    setBulkWorking(true);
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      const res = await apiFetch<{ updatedCount: number }>('/api/admin/chat/rooms/bulk-status', {
+        method: 'POST',
+        body: JSON.stringify({ roomCodes: selectedRoomCodes, status }),
+      });
+      setConfirmBulkDelete(false);
+      setStatusMsg(
+        status === 'closed'
+          ? `تم إغلاق ${res.updatedCount} محادثة محددة.`
+          : `تمت إعادة فتح ${res.updatedCount} محادثة محددة.`
+      );
+      await loadChatRooms();
+      await onRefreshOverview?.();
+    } catch (err: any) {
+      if (onAuthError && err?.status === 401) {
+        await onAuthError(err, 'انتهت الجلسة.');
+        return;
+      }
+      setErrorMsg(err?.message || 'فشل تحديث المحادثات المحددة.');
+    } finally {
+      setBulkWorking(false);
+    }
+  };
+
+  const handleBulkDelete = async () => {
+    if (selectedRoomCodes.length === 0 || bulkWorking) return;
+    setBulkWorking(true);
+    setErrorMsg('');
+    setStatusMsg('');
+    try {
+      const res = await apiFetch<{ deletedCount: number }>('/api/admin/chat/rooms/bulk-delete', {
+        method: 'POST',
+        body: JSON.stringify({ roomCodes: selectedRoomCodes }),
+      });
+      setSelectedRoomCodes([]);
+      setConfirmBulkDelete(false);
+      setStatusMsg(`تم حذف ${res.deletedCount} محادثة بنجاح.`);
+      await loadChatRooms();
+      await onRefreshOverview?.();
+    } catch (err: any) {
+      if (onAuthError && err?.status === 401) {
+        await onAuthError(err, 'انتهت الجلسة.');
+        return;
+      }
+      setErrorMsg(err?.message || 'فشل حذف المحادثات المحددة.');
+    } finally {
+      setBulkWorking(false);
+    }
+  };
+
   const openCount = useMemo(
     () => rooms.filter((r) => r.status !== 'closed').length,
     [rooms]
@@ -158,6 +243,9 @@ export const MessagesInbox: React.FC<MessagesInboxProps> = ({
     return rooms.filter((r) => {
       if (statusFilter === 'open' && r.status === 'closed') return false;
       if (statusFilter === 'closed' && r.status !== 'closed') return false;
+      if (!matchesChatTimeRange(r.last_message_at || r.created_at, timeFilter, nowTick)) {
+        return false;
+      }
       if (!q) return true;
       return (
         String(r.customer_name || '').toLowerCase().includes(q) ||
@@ -166,9 +254,35 @@ export const MessagesInbox: React.FC<MessagesInboxProps> = ({
         String(r.room_code || '').toLowerCase().includes(q)
       );
     });
-  }, [rooms, statusFilter, searchQuery]);
+  }, [rooms, statusFilter, timeFilter, searchQuery, nowTick]);
+
+  const filteredCodes = useMemo(
+    () => filteredRooms.map((r) => r.room_code),
+    [filteredRooms]
+  );
+  const allFilteredSelected =
+    filteredCodes.length > 0 &&
+    filteredCodes.every((code) => selectedRoomCodes.includes(code));
+
+  const toggleSelectRoom = (code: string) => {
+    setConfirmBulkDelete(false);
+    setSelectedRoomCodes((prev) =>
+      prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]
+    );
+  };
+
+  const toggleSelectAllFiltered = () => {
+    setConfirmBulkDelete(false);
+    if (allFilteredSelected) {
+      const filteredSet = new Set(filteredCodes);
+      setSelectedRoomCodes((prev) => prev.filter((c) => !filteredSet.has(c)));
+    } else {
+      setSelectedRoomCodes((prev) => Array.from(new Set([...prev, ...filteredCodes])));
+    }
+  };
 
   const activeRoom = rooms.find((r) => r.room_code === selectedRoomCode);
+  const activeRoomOnline = isCustomerOnline(activeRoom, nowTick);
 
   return (
     <div className="space-y-4">
@@ -187,129 +301,280 @@ export const MessagesInbox: React.FC<MessagesInboxProps> = ({
         </div>
       )}
 
-      {/* Filter & Search Bar */}
-      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setStatusFilter('all')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-              statusFilter === 'all'
-                ? 'bg-[#162A45] text-white'
-                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-            }`}
-          >
-            الكل (<span className="font-mono-num">{rooms.length}</span>)
+      {statusMsg && (
+        <div
+          role="status"
+          className="rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 px-4 py-2.5 text-xs sm:text-sm font-semibold text-emerald-700 dark:text-emerald-300 flex items-center justify-between gap-2"
+        >
+          <span className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{statusMsg}</span>
+          </span>
+          <button type="button" onClick={() => setStatusMsg('')} className="cursor-pointer">
+            <X className="w-3.5 h-3.5" />
           </button>
-          <button
-            type="button"
-            onClick={() => setStatusFilter('open')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-              statusFilter === 'open'
-                ? 'bg-emerald-700 text-white'
-                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-            }`}
-          >
-            مفتوحة (<span className="font-mono-num">{openCount}</span>)
-          </button>
-          <button
-            type="button"
-            onClick={() => setStatusFilter('closed')}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-              statusFilter === 'closed'
-                ? 'bg-slate-700 text-white'
-                : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
-            }`}
-          >
-            مغلقة (<span className="font-mono-num">{closedCount}</span>)
-          </button>
+        </div>
+      )}
+
+      {/* Filter, Time-Range & Search Bar */}
+      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setStatusFilter('all')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                statusFilter === 'all'
+                  ? 'bg-[#162A45] text-white'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+              }`}
+            >
+              الكل (<span className="font-mono-num">{rooms.length}</span>)
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatusFilter('open')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                statusFilter === 'open'
+                  ? 'bg-emerald-700 text-white'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+              }`}
+            >
+              مفتوحة (<span className="font-mono-num">{openCount}</span>)
+            </button>
+            <button
+              type="button"
+              onClick={() => setStatusFilter('closed')}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                statusFilter === 'closed'
+                  ? 'bg-slate-700 text-white'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
+              }`}
+            >
+              مغلقة (<span className="font-mono-num">{closedCount}</span>)
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 flex-1 max-w-sm">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="ابحث باسم العميل أو الهاتف أو كود المحادثة..."
+                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 ps-9 pe-3 py-1.5 text-xs"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={loadChatRooms}
+              aria-label="تحديث المحادثات"
+              className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-[#0099E5] cursor-pointer"
+            >
+              <RefreshCw className={`w-4 h-4 ${loadingRooms ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-1 max-w-sm">
-          <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute top-1/2 -translate-y-1/2 start-3 pointer-events-none" />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="ابحث باسم العميل أو الهاتف أو كود المحادثة..."
-              className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 ps-9 pe-3 py-1.5 text-xs"
-            />
-          </div>
-          <button
-            type="button"
-            onClick={loadChatRooms}
-            aria-label="تحديث المحادثات"
-            className="p-2 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-[#0099E5] cursor-pointer"
-          >
-            <RefreshCw className={`w-4 h-4 ${loadingRooms ? 'animate-spin' : ''}`} />
-          </button>
+        {/* Time Filter Row */}
+        <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+          <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-slate-500 me-1">
+            <Calendar className="w-3.5 h-3.5 text-[#0099E5]" />
+            <span>النطاق الزمني:</span>
+          </span>
+          {CHAT_TIME_FILTER_OPTIONS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setTimeFilter(opt.id)}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                timeFilter === opt.id
+                  ? 'bg-[#0099E5] text-white'
+                  : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
+              }`}
+            >
+              {opt.labelAr}
+            </button>
+          ))}
         </div>
+
+        {/* Bulk Actions Bar when rooms are selected */}
+        {selectedRoomCodes.length > 0 && (
+          <div className="rounded-xl bg-sky-50/90 dark:bg-sky-950/30 border border-sky-200 dark:border-sky-800 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-extrabold text-[#162A45] dark:text-sky-200">
+              تم تحديد <span className="font-mono-num">{selectedRoomCodes.length}</span> محادثة
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={bulkWorking}
+                onClick={() => handleBulkStatus('closed')}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-700 hover:bg-slate-800 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+              >
+                <XCircle className="w-3.5 h-3.5" />
+                <span>إغلاق المحدد</span>
+              </button>
+              <button
+                type="button"
+                disabled={bulkWorking}
+                onClick={() => handleBulkStatus('open')}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                <span>إعادة فتح المحدد</span>
+              </button>
+
+              {confirmBulkDelete ? (
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={bulkWorking}
+                    onClick={handleBulkDelete}
+                    className="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                  >
+                    تأكيد حذف ({selectedRoomCodes.length})
+                  </button>
+                  <button
+                    type="button"
+                    disabled={bulkWorking}
+                    onClick={() => setConfirmBulkDelete(false)}
+                    className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 text-xs font-bold cursor-pointer"
+                  >
+                    إلغاء
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  disabled={bulkWorking}
+                  onClick={() => setConfirmBulkDelete(true)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-rose-300 dark:border-rose-700 bg-white dark:bg-slate-900 text-rose-600 dark:text-rose-400 hover:bg-rose-600 hover:text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>حذف المحدد</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Inbox Grid */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-4 min-h-[480px]">
         <div className="md:col-span-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-3 space-y-2 overflow-y-auto max-h-[540px]">
-          <div className="flex items-center justify-between px-2 py-1">
+          <div className="flex items-center justify-between px-2 py-1 border-b border-slate-100 dark:border-slate-800 pb-2">
             <span className="text-xs font-extrabold text-slate-500 flex items-center gap-1.5">
               <MessageSquare className="w-3.5 h-3.5 text-[#0099E5]" />
               <span>صندوق المحادثات ({filteredRooms.length})</span>
             </span>
+
+            {filteredRooms.length > 0 && (
+              <label className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-600 dark:text-slate-300 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={allFilteredSelected}
+                  onChange={toggleSelectAllFiltered}
+                  aria-label="تحديد الكل"
+                  className="w-3.5 h-3.5 accent-[#0099E5] cursor-pointer"
+                />
+                <span>تحديد الكل</span>
+              </label>
+            )}
           </div>
+
           {filteredRooms.length === 0 ? (
             <p className="text-xs text-slate-500 text-center py-8">
               لا توجد رسائل عملاء مطابقة للتصفية الحالية.
             </p>
           ) : (
-            filteredRooms.map((r) => (
-              <button
-                key={r.room_code}
-                type="button"
-                onClick={() => setSelectedRoomCode(r.room_code)}
-                className={`w-full text-start p-3 rounded-xl border transition-colors cursor-pointer ${
-                  selectedRoomCode === r.room_code
-                    ? 'border-[#0099E5] bg-sky-50 dark:bg-sky-950/40'
-                    : 'border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                    {r.customer_name}
-                  </span>
-                  <span
-                    className={`text-[11px] font-extrabold ${
-                      r.status === 'closed'
-                        ? 'text-slate-500'
-                        : 'text-emerald-700 dark:text-emerald-400'
-                    }`}
+            filteredRooms.map((r) => {
+              const isChecked = selectedRoomCodes.includes(r.room_code);
+              const customerOnline = isCustomerOnline(r, nowTick);
+              return (
+                <div
+                  key={r.room_code}
+                  className={`flex items-start gap-2 rounded-xl border p-2 transition-colors ${
+                    selectedRoomCode === r.room_code
+                      ? 'border-[#0099E5] bg-sky-50 dark:bg-sky-950/40'
+                      : 'border-slate-100 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={isChecked}
+                    onChange={() => toggleSelectRoom(r.room_code)}
+                    aria-label={`تحديد محادثة ${r.customer_name}`}
+                    className="mt-2.5 w-4 h-4 accent-[#0099E5] shrink-0 cursor-pointer"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setSelectedRoomCode(r.room_code)}
+                    className="flex-1 min-w-0 text-start cursor-pointer"
                   >
-                    {r.status === 'closed' ? 'مغلق' : 'مفتوح'}
-                  </span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-sm font-bold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
+                        <span
+                          title={customerOnline ? 'العميل متصل الآن بالموقع' : 'العميل غير متصل'}
+                          aria-label={customerOnline ? 'متصل الآن' : 'غير متصل'}
+                          className={`inline-flex items-center shrink-0 ${
+                            customerOnline
+                              ? 'text-emerald-600 dark:text-emerald-400'
+                              : 'text-slate-400 dark:text-slate-600 opacity-60'
+                          }`}
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                        </span>
+                        <span className="truncate">{r.customer_name}</span>
+                      </span>
+                      <span
+                        className={`text-[11px] font-extrabold shrink-0 ${
+                          r.status === 'closed'
+                            ? 'text-slate-500'
+                            : 'text-emerald-700 dark:text-emerald-400'
+                        }`}
+                      >
+                        {r.status === 'closed' ? 'مغلق' : 'مفتوح'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 mt-0.5">
+                      <span className="truncate font-mono-num">
+                        {r.customer_email || r.customer_phone || r.room_code}
+                      </span>
+                      {typeof r.messageCount === 'number' && (
+                        <span className="font-mono-num font-bold">{r.messageCount}</span>
+                      )}
+                    </div>
+                    {r.lastMessage && (
+                      <p className="text-xs text-slate-500 truncate mt-1">
+                        {r.lastMessage.sender_type === 'staff' ? '↪ ' : ''}
+                        {r.lastMessage.message_text}
+                      </p>
+                    )}
+                  </button>
                 </div>
-                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 mt-0.5">
-                  <span className="truncate font-mono-num">
-                    {r.customer_email || r.customer_phone || r.room_code}
-                  </span>
-                  {typeof r.messageCount === 'number' && (
-                    <span className="font-mono-num font-bold">{r.messageCount}</span>
-                  )}
-                </div>
-                {r.lastMessage && (
-                  <p className="text-xs text-slate-500 truncate mt-1">
-                    {r.lastMessage.sender_type === 'staff' ? '↪ ' : ''}
-                    {r.lastMessage.message_text}
-                  </p>
-                )}
-              </button>
-            ))
+              );
+            })
           )}
         </div>
 
         <div className="md:col-span-8 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 flex flex-col overflow-hidden max-h-[540px]">
           <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 flex-wrap">
             <div>
-              <div className="font-bold text-sm text-slate-900 dark:text-white">
-                {activeRoom?.customer_name || 'اختر محادثة لعرض الرسائل'}
+              <div className="font-bold text-sm text-slate-900 dark:text-white flex items-center gap-2 flex-wrap">
+                <span>{activeRoom?.customer_name || 'اختر محادثة لعرض الرسائل'}</span>
+                {activeRoom && (
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                      activeRoomOnline
+                        ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-400'
+                        : 'border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>{activeRoomOnline ? 'متصل الآن' : 'غير متصل'}</span>
+                  </span>
+                )}
               </div>
               {activeRoom && (
                 <div className="text-[11px] text-slate-500 font-mono-num">

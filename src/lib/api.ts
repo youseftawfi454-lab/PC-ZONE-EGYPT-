@@ -1,5 +1,6 @@
 import type { PaymentMethodRecord } from '../shared/catalogLogic';
 import type { CrmCustomerRecord, StaffPermissions } from '../shared/permissions';
+import type { ProductReviewRecord, ProductSpecRow } from '../shared/specSheet';
 import type {
   BrandRecord,
   CategoryRecord,
@@ -21,6 +22,8 @@ export type {
   PageBlock,
   PaymentMethodRecord,
   PricingCardItem,
+  ProductReviewRecord,
+  ProductSpecRow,
   SiteSettings,
   StaffPermissions,
   StoreActivityPreset,
@@ -186,7 +189,10 @@ export interface ChatRoom {
   customer_phone: string;
   customer_email?: string;
   status: 'open' | 'closed';
+  customer_is_online?: boolean;
+  customer_last_seen_at?: string | null;
   last_message_at: string;
+  created_at?: string;
   lastMessage?: {
     message_text: string;
     sender_type: string;

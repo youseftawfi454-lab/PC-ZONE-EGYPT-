@@ -48,6 +48,27 @@ export const LiveChatWidget: React.FC<LiveChatWidgetProps> = ({ lang, user, open
     }
   };
 
+  const sendPresence = (targetRoomCode: string, isOnline: boolean, useBeacon = false) => {
+    if (!targetRoomCode) return;
+    const payload = JSON.stringify({ roomCode: targetRoomCode, online: isOnline });
+    if (useBeacon && typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+      try {
+        const blob = new Blob([payload], { type: 'application/json' });
+        if (navigator.sendBeacon('/api/chat/presence', blob)) {
+          return;
+        }
+      } catch {
+        // fallback to fetch keepalive
+      }
+    }
+    fetch('/api/chat/presence', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: payload,
+      keepalive: !isOnline,
+    }).catch(() => {});
+  };
+
   // Sync chat room with customer account on login/logout
   useEffect(() => {
     const prevId = prevUserIdRef.current;
@@ -55,6 +76,9 @@ export const LiveChatWidget: React.FC<LiveChatWidgetProps> = ({ lang, user, open
     prevUserIdRef.current = nextId;
 
     if (prevId && !nextId) {
+      if (roomCode) {
+        sendPresence(roomCode, false, true);
+      }
       persistRoomCode('');
       setMessages([]);
       return;
@@ -127,6 +151,40 @@ export const LiveChatWidget: React.FC<LiveChatWidgetProps> = ({ lang, user, open
     const timer = window.setInterval(loadMessages, 3000);
     return () => window.clearInterval(timer);
   }, [open, roomCode, user?.id]);
+
+  // Live customer presence heartbeat for Admin Inbox Eye indicator
+  useEffect(() => {
+    if (!roomCode) return;
+    const isVisible = () =>
+      typeof document === 'undefined' || document.visibilityState !== 'hidden';
+
+    sendPresence(roomCode, isVisible());
+
+    const heartbeat = window.setInterval(() => {
+      if (isVisible()) {
+        sendPresence(roomCode, true);
+      }
+    }, 10000);
+
+    const handleVisibilityChange = () => {
+      sendPresence(roomCode, isVisible(), !isVisible());
+    };
+
+    const handleUnload = () => {
+      sendPresence(roomCode, false, true);
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', handleUnload);
+    window.addEventListener('beforeunload', handleUnload);
+
+    return () => {
+      window.clearInterval(heartbeat);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', handleUnload);
+      window.removeEventListener('beforeunload', handleUnload);
+    };
+  }, [roomCode]);
 
   useEffect(() => {
     if (open && activeTab === 'chat') {

@@ -111,6 +111,8 @@ export const SCHEMA_STATEMENTS = [
     gaming_score INTEGER NOT NULL DEFAULT 0,
     productivity_score INTEGER NOT NULL DEFAULT 0,
     performance_tier TEXT NOT NULL DEFAULT 'Mid-Range',
+    spec_rows TEXT NOT NULL DEFAULT '[]',
+    sort_order INTEGER NOT NULL DEFAULT 0,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
   )`,
   `ALTER TABLE products ADD COLUMN IF NOT EXISTS cpu TEXT NOT NULL DEFAULT ''`,
@@ -122,6 +124,8 @@ export const SCHEMA_STATEMENTS = [
   `ALTER TABLE products ADD COLUMN IF NOT EXISTS gaming_score INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE products ADD COLUMN IF NOT EXISTS productivity_score INTEGER NOT NULL DEFAULT 0`,
   `ALTER TABLE products ADD COLUMN IF NOT EXISTS performance_tier TEXT NOT NULL DEFAULT 'Mid-Range'`,
+  `ALTER TABLE products ADD COLUMN IF NOT EXISTS spec_rows TEXT NOT NULL DEFAULT '[]'`,
+  `ALTER TABLE products ADD COLUMN IF NOT EXISTS sort_order INTEGER NOT NULL DEFAULT 0`,
   `CREATE TABLE IF NOT EXISTS orders (
     id SERIAL PRIMARY KEY,
     order_code TEXT NOT NULL UNIQUE,
@@ -162,9 +166,13 @@ export const SCHEMA_STATEMENTS = [
     customer_name TEXT NOT NULL,
     customer_phone TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'open',
+    customer_is_online BOOLEAN NOT NULL DEFAULT false,
+    customer_last_seen_at TIMESTAMP DEFAULT NULL,
     last_message_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
   )`,
+  `ALTER TABLE chat_rooms ADD COLUMN IF NOT EXISTS customer_is_online BOOLEAN NOT NULL DEFAULT false`,
+  `ALTER TABLE chat_rooms ADD COLUMN IF NOT EXISTS customer_last_seen_at TIMESTAMP DEFAULT NULL`,
   `CREATE TABLE IF NOT EXISTS chat_messages (
     id SERIAL PRIMARY KEY,
     room_id INTEGER NOT NULL REFERENCES chat_rooms(id) ON DELETE CASCADE,
@@ -270,6 +278,15 @@ export const SCHEMA_STATEMENTS = [
     body_en TEXT NOT NULL DEFAULT '',
     link_url TEXT NOT NULL DEFAULT '/',
     is_read BOOLEAN NOT NULL DEFAULT false,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS product_reviews (
+    id SERIAL PRIMARY KEY,
+    product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    reviewer_name TEXT NOT NULL,
+    rating INTEGER NOT NULL CHECK (rating >= 1 AND rating <= 5),
+    comment TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
   )`,
 ];

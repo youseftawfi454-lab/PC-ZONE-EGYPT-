@@ -24,6 +24,14 @@ export const SEED_PRODUCTS = [
     ram_gb: 16,
     storage_gb: 512,
     refresh_hz: 144,
+    spec_rows: [
+      { id: 'loq-1', label_ar: 'السلسلة', label_en: 'Series', value_ar: 'Lenovo LOQ Essential 15 (الجيل 13)', value_en: 'Lenovo LOQ Essential 15 (13th Gen)' },
+      { id: 'loq-2', label_ar: 'المعالج', label_en: 'Processor', value_ar: 'Intel® Core™ i7-13650HX (14 نواة / 20 مسار)', value_en: 'Intel® Core™ i7-13650HX (14 Cores / 20 Threads)' },
+      { id: 'loq-3', label_ar: 'الذاكرة العشوائية', label_en: 'Memory', value_ar: '16GB DDR5-4800 MT/s', value_en: '16GB DDR5-4800 MT/s' },
+      { id: 'loq-4', label_ar: 'كارت الشاشة', label_en: 'Graphics', value_ar: 'NVIDIA® GeForce RTX™ 5050 8GB GDDR6', value_en: 'NVIDIA® GeForce RTX™ 5050 8GB GDDR6' },
+      { id: 'loq-5', label_ar: 'الشاشة', label_en: 'Display', value_ar: '15.6 بوصة FHD IPS بمعدل تحديث 144Hz', value_en: '15.6" FHD IPS 144Hz Anti-Glare' },
+      { id: 'loq-6', label_ar: 'التخزين', label_en: 'Storage', value_ar: '512GB M.2 PCIe Gen4 NVMe SSD', value_en: '512GB M.2 PCIe Gen4 NVMe SSD' },
+    ],
   },
   {
     sku: 'BS-ROG-G16-5070TI',
@@ -304,7 +312,7 @@ export const SEED_PRODUCTS = [
     name_ar: 'معالج Intel Core i5-14400F للديسكتوب LGA1700 (يدعم DDR5 و DDR4)',
     specs_en: 'Intel Core i5-14400F · 10 Cores / 16 Threads · LGA1700 · DDR5 / DDR4 Support',
     specs_ar: 'معالج انتل الجيل 14 · 10 أنوية · سوكيت LGA1700 · يدعم رام DDR5 و DDR4',
-    category: 'hardware',
+    category: 'cpus',
     brand: 'Intel',
     condition: 'New',
     model_tag: '14400F',
@@ -318,6 +326,19 @@ export const SEED_PRODUCTS = [
     ram_gb: 0,
     storage_gb: 0,
     refresh_hz: 0,
+    spec_rows: [
+      { id: 'i5-1', label_ar: 'السلسلة', label_en: 'Series', value_ar: 'معالجات Intel® Core™ i5 (الجيل 14)', value_en: 'Intel® Core™ i5 Processors (14th Gen)' },
+      { id: 'i5-2', label_ar: 'رقم المعالج', label_en: 'Processor Number', value_ar: 'i5-14400F', value_en: 'i5-14400F' },
+      { id: 'i5-3', label_ar: 'سوكيت المعالج', label_en: 'CPU Socket', value_ar: 'FCLGA1700', value_en: 'FCLGA1700' },
+      { id: 'i5-4', label_ar: 'إجمالي الأنوية', label_en: 'Total Cores', value_ar: '10 أنوية (6 أداء + 4 كفاءة)', value_en: '10 (6P + 4E)' },
+      { id: 'i5-5', label_ar: 'إجمالي المسارات', label_en: 'Total Threads', value_ar: '16 مسار', value_en: '16' },
+      { id: 'i5-6', label_ar: 'الكاش', label_en: 'Cache', value_ar: '20 MB Intel® Smart Cache', value_en: '20 MB Intel® Smart Cache' },
+      { id: 'i5-7', label_ar: 'التردد الأساسي', label_en: 'Base Clock', value_ar: 'P-core: 2.5 GHz / E-core: 1.8 GHz', value_en: 'P-core: 2.5 GHz / E-core: 1.8 GHz' },
+      { id: 'i5-8', label_ar: 'أقصى تردد تربو', label_en: 'Max Turbo Frequency', value_ar: '4.7 GHz', value_en: '4.7 GHz' },
+      { id: 'i5-9', label_ar: 'استهلاك الطاقة (TDP)', label_en: 'TDP', value_ar: '65 W (أقصى طاقة تربو 148 W)', value_en: '65 W (Max Turbo Power 148 W)' },
+      { id: 'i5-10', label_ar: 'أنواع الذاكرة المدعومة', label_en: 'Memory Types', value_ar: 'حتى DDR5 4800 MT/s أو DDR4 3200 MT/s', value_en: 'Up to DDR5 4800 MT/s, Up to DDR4 3200 MT/s' },
+      { id: 'i5-11', label_ar: 'إصدار PCI Express', label_en: 'PCI Express Version', value_ar: 'PCIe 5.0 و 4.0', value_en: 'PCIe 5.0 and 4.0' },
+    ],
   },
   {
     sku: 'CPU-AMD-R5-5600',
@@ -325,7 +346,7 @@ export const SEED_PRODUCTS = [
     name_ar: 'معالج AMD Ryzen 5 5600 للديسكتوب سوكيت AM4 DDR4',
     specs_en: 'AMD Ryzen 5 5600 · 6 Cores / 12 Threads · Up to 4.4GHz · AM4 DDR4',
     specs_ar: 'معالج رايزن 5 5600 · 6 أنوية / 12 مسار · منصة AM4 DDR4',
-    category: 'hardware',
+    category: 'cpus',
     brand: 'AMD',
     condition: 'New',
     model_tag: 'R5-5600',
@@ -335,6 +356,55 @@ export const SEED_PRODUCTS = [
     image_url: '/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg',
     featured: false,
     cpu: 'AMD Ryzen 5 5600',
+    gpu: '',
+    ram_gb: 0,
+    storage_gb: 0,
+    refresh_hz: 0,
+  },
+  {
+    sku: 'CPU-INTEL-14700',
+    name_en: 'Intel Core i7-14700 Desktop Processor LGA1700',
+    name_ar: 'معالج Intel Core i7-14700 للديسكتوب LGA1700',
+    specs_en: 'Intel Core i7-14700 · 20 Cores · LGA1700 · PCIe 5.0 and 4.0',
+    specs_ar: 'معالج انتل i7-14700 · 20 أنوية · سوكيت LGA1700',
+    category: 'cpus',
+    brand: 'Intel',
+    condition: 'New',
+    model_tag: 'i7-14700',
+    price_egp: 19500,
+    in_stock: true,
+    customizable: false,
+    image_url: '/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg',
+    featured: true,
+    cpu: 'Intel Core i7-14700',
+    gpu: 'Intel UHD Graphics 770',
+    ram_gb: 0,
+    storage_gb: 0,
+    refresh_hz: 0,
+    spec_rows: [
+      { id: 'i7-1', label_ar: 'السلسلة / الجيل', label_en: 'Series', value_ar: 'الجيل الرابع عشر (14th Gen)', value_en: 'Intel® Core™ i7 Processors (14th Gen)' },
+      { id: 'i7-2', label_ar: 'رقم المعالج', label_en: 'Processor Number', value_ar: 'i7-14700', value_en: 'i7-14700' },
+      { id: 'i7-3', label_ar: 'مقبس المعالج', label_en: 'CPU Socket', value_ar: 'FCLGA1700', value_en: 'FCLGA1700' },
+      { id: 'i7-4', label_ar: 'إصدار PCI Express', label_en: 'PCI Express Version', value_ar: 'PCIe 5.0 و 4.0', value_en: 'PCIe 5.0 and 4.0' },
+      { id: 'i7-5', label_ar: 'إجمالي الأنوية', label_en: 'Total Cores', value_ar: '20 أنوية', value_en: '20' },
+    ],
+  },
+  {
+    sku: 'CPU-AMD-7800X3D',
+    name_en: 'AMD Ryzen 7 7800X3D 8-Core Desktop Processor AM5',
+    name_ar: 'معالج AMD Ryzen 7 7800X3D للديسكتوب AM5',
+    specs_en: 'AMD Ryzen 7 7800X3D · 8 Cores / 16 Threads · AM5 · 96MB Cache',
+    specs_ar: 'معالج رايزن 7 7800X3D · 8 أنوية · سوكيت AM5 · كاش 96 ميجا',
+    category: 'cpus',
+    brand: 'AMD',
+    condition: 'New',
+    model_tag: '7800X3D',
+    price_egp: 22900,
+    in_stock: true,
+    customizable: false,
+    image_url: '/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg',
+    featured: true,
+    cpu: 'AMD Ryzen 7 7800X3D',
     gpu: '',
     ram_gb: 0,
     storage_gb: 0,
@@ -586,11 +656,11 @@ async function runSeedDatabase(): Promise<void> {
       });
       await pool.query(
         `INSERT INTO products (
-          sku, name_en, name_ar, specs_en, specs_ar, category, brand,
+          sku, name_en, name_ar, specs_en, specs_ar, spec_rows, category, brand,
           condition, model_tag, price_egp, in_stock, customizable, image_url, featured,
           cpu, gpu, ram_gb, storage_gb, refresh_hz, benchmark_score, gaming_score,
           productivity_score, performance_tier
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
         ON CONFLICT (sku) DO NOTHING`,
         [
           p.sku,
@@ -598,6 +668,7 @@ async function runSeedDatabase(): Promise<void> {
           p.name_ar,
           p.specs_en,
           p.specs_ar,
+          JSON.stringify((p as any).spec_rows || []),
           p.category,
           p.brand,
           p.condition,
@@ -620,6 +691,16 @@ async function runSeedDatabase(): Promise<void> {
       );
     }
   } else {
+    // Safely backfill spec_rows on key seeded products if currently empty
+    for (const p of SEED_PRODUCTS) {
+      const seedRows = (p as any).spec_rows;
+      if (Array.isArray(seedRows) && seedRows.length > 0) {
+        await pool.query(
+          `UPDATE products SET spec_rows = $1 WHERE sku = $2 AND (spec_rows IS NULL OR spec_rows = '' OR spec_rows = '[]')`,
+          [JSON.stringify(seedRows), p.sku]
+        );
+      }
+    }
     // Safely backfill any existing rows created prior to benchmark columns
     const unbenchmarked = await pool.query<any>(
       'SELECT id, sku, category, name_en, specs_en, cpu, gpu, ram_gb, storage_gb, refresh_hz FROM products WHERE benchmark_score IS NULL OR benchmark_score = 0'
@@ -814,12 +895,13 @@ async function runSeedDatabase(): Promise<void> {
     const defaultCats = [
       { slug: 'laptops', route_path: '/category/laptops', name_ar: 'أجهزة اللابتوب', name_en: 'Laptops', image_url: '/src/assets/images/gaming_laptop_studio_1796425693713.jpg', filter_category: 'laptops', filter_keywords: '', sort_order: 1 },
       { slug: 'desktops', route_path: '/category/desktops', name_ar: 'تجميعات الديسكتوب', name_en: 'Desktop PCs', image_url: '/src/assets/images/desktop_tower_studio_1796425694716.jpg', filter_category: 'desktops', filter_keywords: '', sort_order: 2 },
-      { slug: 'vga', route_path: '/category/vga', name_ar: 'كروت الشاشة', name_en: 'Graphics Cards (VGA)', image_url: '/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg', filter_category: 'hardware', filter_keywords: 'rtx,gtx,radeon,quadro,graphics card,كارت شاشة', sort_order: 3 },
-      { slug: 'workstations', route_path: '/category/workstations', name_ar: 'أجهزة الوركستيشن', name_en: 'Workstations', image_url: '/src/assets/images/desktop_tower_studio_1796425694716.jpg', filter_category: 'workstations', filter_keywords: '', sort_order: 4 },
-      { slug: 'all_in_one', route_path: '/category/all_in_one', name_ar: 'الكل في واحد (AIO)', name_en: 'All-in-One', image_url: '/src/assets/images/monitor_ips_studio_1796425695687.jpg', filter_category: 'all_in_one', filter_keywords: '', sort_order: 5 },
-      { slug: 'monitors', route_path: '/category/monitors', name_ar: 'الشاشات', name_en: 'Monitors', image_url: '/src/assets/images/monitor_ips_studio_1796425695687.jpg', filter_category: 'monitors', filter_keywords: '', sort_order: 6 },
-      { slug: 'hardware', route_path: '/category/hardware', name_ar: 'مكونات الهاردوير', name_en: 'PC Hardware', image_url: '/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg', filter_category: 'hardware', filter_keywords: '', sort_order: 7 },
-      { slug: 'accessories', route_path: '/category/accessories', name_ar: 'الإكسسوارات', name_en: 'Accessories', image_url: '/src/assets/images/accessories_combo_studio_1796425695844.jpg', filter_category: 'accessories', filter_keywords: '', sort_order: 8 },
+      { slug: 'cpus', route_path: '/category/cpus', name_ar: 'المعالجات (CPUs)', name_en: 'Processors (CPUs)', image_url: '/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg', filter_category: 'cpus', filter_keywords: 'processor,cpu,core i,ryzen,xeon,معالج,بروسيسور', sort_order: 3 },
+      { slug: 'vga', route_path: '/category/vga', name_ar: 'كروت الشاشة', name_en: 'Graphics Cards (VGA)', image_url: '/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg', filter_category: 'vga', filter_keywords: 'rtx,gtx,radeon,quadro,graphics card,كارت شاشة,gpu', sort_order: 4 },
+      { slug: 'workstations', route_path: '/category/workstations', name_ar: 'أجهزة الوركستيشن', name_en: 'Workstations', image_url: '/src/assets/images/desktop_tower_studio_1796425694716.jpg', filter_category: 'workstations', filter_keywords: '', sort_order: 5 },
+      { slug: 'all_in_one', route_path: '/category/all_in_one', name_ar: 'الكل في واحد (AIO)', name_en: 'All-in-One', image_url: '/src/assets/images/monitor_ips_studio_1796425695687.jpg', filter_category: 'all_in_one', filter_keywords: '', sort_order: 6 },
+      { slug: 'monitors', route_path: '/category/monitors', name_ar: 'الشاشات', name_en: 'Monitors', image_url: '/src/assets/images/monitor_ips_studio_1796425695687.jpg', filter_category: 'monitors', filter_keywords: '', sort_order: 7 },
+      { slug: 'hardware', route_path: '/category/hardware', name_ar: 'مكونات الهاردوير', name_en: 'PC Hardware', image_url: '/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg', filter_category: 'hardware', filter_keywords: '', sort_order: 8 },
+      { slug: 'accessories', route_path: '/category/accessories', name_ar: 'الإكسسوارات', name_en: 'Accessories', image_url: '/src/assets/images/accessories_combo_studio_1796425695844.jpg', filter_category: 'accessories', filter_keywords: '', sort_order: 9 },
     ];
     for (const c of defaultCats) {
       await pool.query(
@@ -830,6 +912,13 @@ async function runSeedDatabase(): Promise<void> {
       );
     }
   }
+
+  // Ensure cpus category exists even on pre-existing database
+  await pool.query(
+    `INSERT INTO categories (slug, route_path, name_ar, name_en, image_url, filter_category, filter_keywords, show_in_nav, is_active, sort_order)
+     VALUES ('cpus', '/category/cpus', 'المعالجات (CPUs)', 'Processors (CPUs)', '/src/assets/images/hardware_gpu_ssd_studio_1796425695862.jpg', 'cpus', 'processor,cpu,core i,ryzen,xeon,معالج,بروسيسور', true, true, 3)
+     ON CONFLICT (slug) DO NOTHING`
+  );
 
   // Seed default brands (only if empty)
   const existingBrands = await pool.query<{ count: string }>('SELECT COUNT(*) AS count FROM brands');
@@ -908,7 +997,7 @@ async function runSeedDatabase(): Promise<void> {
                 id: 'pr-1',
                 title_ar: 'تجميع وفحص قياسي',
                 title_en: 'Standard Build & Stress Test',
-                price_text: 'مجاناً مع التجميعة',
+                price_text: 'مشمول مع التجميعة',
                 features_ar: 'ترتيب كابلات احترافي · تحديث BIOS · اختبار حرارة وأداء 24 ساعة',
                 features_en: 'Cable management · BIOS update · 24h stability stress test',
                 cta_label_ar: 'ابني تجميعتك',
@@ -1058,7 +1147,7 @@ async function runSeedDatabase(): Promise<void> {
       );
       await pool.query(
         `INSERT INTO chat_messages (room_id, sender_type, sender_name, message_text)
-         VALUES ($1, 'staff', 'فريق PC Zone Store', 'وعليكم السلام! نعم متوفر حالياً والتوصيل للقاهرة خلال 24 ساعة مجاناً للطلبات فوق 25,000 جنيه.')`,
+         VALUES ($1, 'staff', 'فريق PC Zone Store', 'وعليكم السلام! نعم متوفر حالياً والتوصيل للقاهرة خلال 24 ساعة بدون رسوم شحن إضافية للطلبات فوق 25,000 جنيه.')`,
         [roomId]
       );
     }

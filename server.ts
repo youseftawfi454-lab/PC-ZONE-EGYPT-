@@ -75,12 +75,33 @@ async function startServer() {
   if (!isProduction) {
     // Dynamic import only in development so Vite/esbuild/lightningcss are never loaded or bundled in production
     const viteModule = 'vite';
+    const hmrDisabled = process.env.DISABLE_HMR === 'true';
     const { createServer: createViteServer } = await import(viteModule);
     const vite = await createViteServer({
+      plugins: [
+        {
+          name: 'safe-vite-client-ws-send',
+          transform(code: string, id: string) {
+            if (id.includes('vite/dist/client/client.mjs')) {
+              let out = code.replace(
+                'ws.send(JSON.stringify(data));',
+                'if (ws && ws.readyState === ws.OPEN) ws.send(JSON.stringify(data));'
+              );
+              if (hmrDisabled) {
+                out = out.replace(
+                  'transport.connect(createHMRHandler(handleMessage));',
+                  '/* HMR disabled: skip WebSocket connect */'
+                );
+              }
+              return out;
+            }
+          },
+        },
+      ],
       server: {
         middlewareMode: true,
         allowedHosts: true,
-        ws: { server: httpServer },
+        ...(hmrDisabled ? { hmr: false, ws: false } : { ws: { server: httpServer } }),
       },
       appType: 'spa',
     });

@@ -764,8 +764,8 @@ test('Full-stack API lifecycle: seed, auth, admin product/stock CRUD, order & li
                 title_ar: 'باقة سنة',
                 title_en: '1-Year Care',
                 price_text: '950 EGP',
-                features_ar: 'صيانة وتنظيف مجاني',
-                features_en: 'Free maintenance',
+                features_ar: 'صيانة وتنظيف شامل',
+                features_en: 'Complete maintenance',
                 cta_label_ar: 'احجز الآن',
                 cta_label_en: 'Book Now',
                 cta_link: '/',
@@ -932,10 +932,339 @@ test('Full-stack API lifecycle: seed, auth, admin product/stock CRUD, order & li
       headers: { Authorization: `Bearer ${setupData.token}` },
     });
 
+    // 15. Rich HTML Product Specs (multi-line, tables, XSS sanitization) & Chat Presence + Bulk Actions
+    const richSpecsAr =
+      '<h3>المواصفات الكاملة</h3><ul><li>معالج Core i7 الجيل 14</li><li>رام 32GB DDR5</li></ul><table><tbody><tr><th>المنفذ</th><th>العدد</th></tr><tr><td>USB-C</td><td>2</td></tr></tbody></table><script>alert(1)</script>';
+    const richSpecsEn =
+      '<h3>Full Specs</h3><p>Line 1<br>Line 2</p><table><tbody><tr><th>Port</th><th>Count</th></tr><tr><td>USB-C</td><td>2</td></tr></tbody></table>';
+
+    const richProdRes = await fetch(`${srv.baseUrl}/api/admin/products`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${setupData.token}`,
+      },
+      body: JSON.stringify({
+        name_en: 'Workstation Rich Test PC',
+        name_ar: 'جهاز محطة عمل اختبار',
+        specs_en: richSpecsEn,
+        specs_ar: richSpecsAr,
+        category: 'workstations',
+        brand: 'Dell',
+        condition: 'New',
+        price_egp: 45000,
+      }),
+    });
+    assert.equal(richProdRes.status, 201);
+    const richProd = ((await richProdRes.json()) as { product: any }).product;
+    assert.ok(richProd.specs_ar.includes('<table>') && richProd.specs_ar.includes('<ul>'));
+    assert.ok(!richProd.specs_ar.includes('<script'));
+
+    const updRichRes = await fetch(`${srv.baseUrl}/api/admin/products/${richProd.id}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${setupData.token}`,
+      },
+      body: JSON.stringify({
+        specs_ar: `${richProd.specs_ar}<p>ضمان سنة كاملة</p>`,
+      }),
+    });
+    assert.equal(updRichRes.status, 200);
+    const updRichProd = ((await updRichRes.json()) as { product: any }).product;
+    assert.ok(updRichProd.specs_ar.includes('ضمان سنة كاملة'));
+
+    await fetch(`${srv.baseUrl}/api/admin/products/${richProd.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${setupData.token}` },
+    });
+
+    // 16. Structured spec_rows persistence + Customer Reviews API (GET/POST + validation)
+    const specProdRes = await fetch(`${srv.baseUrl}/api/admin/products`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${setupData.token}`,
+      },
+      body: JSON.stringify({
+        name_en: 'Intel Core i7-14700',
+        name_ar: 'معالج Intel Core i7-14700',
+        category: 'hardware',
+        brand: 'Intel',
+        condition: 'New',
+        price_egp: 19500,
+        spec_rows: [
+          {
+            id: 'r1',
+            label_ar: 'السلسلة',
+            label_en: 'Series',
+            value_ar: 'Intel Core i7 Processors (14th Gen)',
+            value_en: 'Intel Core i7 Processors (14th Gen)',
+          },
+          {
+            id: 'r2',
+            label_ar: 'المقبس',
+            label_en: 'CPU Socket',
+            value_ar: 'FCLGA1700',
+            value_en: 'FCLGA1700',
+          },
+        ],
+      }),
+    });
+    assert.equal(specProdRes.status, 201);
+    const specProd = ((await specProdRes.json()) as { product: any }).product;
+    assert.equal(Array.isArray(specProd.spec_rows), true);
+    assert.equal(specProd.spec_rows.length, 2);
+    assert.equal(specProd.spec_rows[1].value_en, 'FCLGA1700');
+
+    // Update spec_rows via PATCH
+    const updSpecProdRes = await fetch(`${srv.baseUrl}/api/admin/products/${specProd.id}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${setupData.token}`,
+      },
+      body: JSON.stringify({
+        spec_rows: [
+          ...specProd.spec_rows,
+          {
+            id: 'r3',
+            label_ar: 'إجمالي الأنوية',
+            label_en: 'Total Cores',
+            value_ar: '20',
+            value_en: '20',
+          },
+        ],
+      }),
+    });
+    assert.equal(updSpecProdRes.status, 200);
+    const updSpecProd = ((await updSpecProdRes.json()) as { product: any }).product;
+    assert.equal(updSpecProd.spec_rows.length, 3);
+    assert.equal(updSpecProd.spec_rows[2].value_en, '20');
+
+    // Invalid review rating -> 400
+    const badReviewRes = await fetch(`${srv.baseUrl}/api/products/${specProd.id}/reviews`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        reviewerName: 'عميل اختبار',
+        rating: 6,
+        comment: 'تقييم غير صالح',
+      }),
+    });
+    assert.equal(badReviewRes.status, 400);
+
+    // Valid reviews POST -> 201 and GET returns accurate summary
+    const addRev1 = await fetch(`${srv.baseUrl}/api/products/${specProd.id}/reviews`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        reviewerName: 'أحمد محمود',
+        rating: 5,
+        comment: 'أداء ممتاز وثابت تحت الضغط والألعاب.',
+      }),
+    });
+    assert.equal(addRev1.status, 201);
+
+    const addRev2 = await fetch(`${srv.baseUrl}/api/products/${specProd.id}/reviews`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        reviewerName: 'Karim Adel',
+        rating: 4,
+        comment: 'Great value for workstation builds.',
+      }),
+    });
+    assert.equal(addRev2.status, 201);
+
+    const getRevsRes = await fetch(`${srv.baseUrl}/api/products/${specProd.id}/reviews`);
+    assert.equal(getRevsRes.status, 200);
+    const revsPayload = (await getRevsRes.json()) as {
+      reviews: any[];
+      averageRating: number;
+      reviewCount: number;
+    };
+    assert.equal(Array.isArray(revsPayload.reviews), true);
+    assert.equal(revsPayload.reviewCount, 2);
+    assert.equal(revsPayload.averageRating, 4.5);
+    assert.equal(revsPayload.reviews.length, 2);
+
+    // Clean up spec test product (cascades reviews)
+    await fetch(`${srv.baseUrl}/api/admin/products/${specProd.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${setupData.token}` },
+    });
+
+    // Chat Presence & Bulk Close/Delete Actions
+    const cRoom1 = await fetch(`${srv.baseUrl}/api/chat/send`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customerName: 'عميل متصل',
+        customerPhone: '01099887766',
+        senderType: 'customer',
+        messageText: 'مرحبا هل الجهاز متاح؟',
+      }),
+    });
+    assert.equal(cRoom1.status, 201);
+    const room1Code = ((await cRoom1.json()) as { roomCode: string }).roomCode;
+
+    const cRoom2 = await fetch(`${srv.baseUrl}/api/chat/send`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customerName: 'عميل ثاني',
+        customerPhone: '01099887755',
+        senderType: 'customer',
+        messageText: 'استفسار شحن',
+      }),
+    });
+    assert.equal(cRoom2.status, 201);
+    const room2Code = ((await cRoom2.json()) as { roomCode: string }).roomCode;
+
+    const presenceOffRes = await fetch(`${srv.baseUrl}/api/chat/presence`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roomCode: room2Code, online: false }),
+    });
+    assert.equal(presenceOffRes.status, 200);
+
+    const roomsAfterPresence = (
+      (await (
+        await fetch(`${srv.baseUrl}/api/chat/rooms`, {
+          headers: { Authorization: `Bearer ${setupData.token}` },
+        })
+      ).json()) as { rooms: any[] }
+    ).rooms;
+    const foundR1 = roomsAfterPresence.find((r) => r.room_code === room1Code);
+    const foundR2 = roomsAfterPresence.find((r) => r.room_code === room2Code);
+    assert.equal(foundR1?.customer_is_online, true);
+    assert.equal(foundR2?.customer_is_online, false);
+
+    // Permission check: Tarek lacks manage_chat -> bulk actions return 403
+    assert.equal(
+      (
+        await fetch(`${srv.baseUrl}/api/admin/chat/rooms/bulk-status`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${tarekToken}`,
+          },
+          body: JSON.stringify({ roomCodes: [room1Code], status: 'closed' }),
+        })
+      ).status,
+      403
+    );
+
+    const bulkCloseRes = await fetch(`${srv.baseUrl}/api/admin/chat/rooms/bulk-status`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${setupData.token}`,
+      },
+      body: JSON.stringify({ roomCodes: [room1Code, room2Code], status: 'closed' }),
+    });
+    assert.equal(bulkCloseRes.status, 200);
+    assert.equal(((await bulkCloseRes.json()) as { updatedCount: number }).updatedCount, 2);
+
+    const bulkDelRes = await fetch(`${srv.baseUrl}/api/admin/chat/rooms/bulk-delete`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${setupData.token}`,
+      },
+      body: JSON.stringify({ roomCodes: [room1Code, room2Code] }),
+    });
+    assert.equal(bulkDelRes.status, 200);
+    assert.equal(((await bulkDelRes.json()) as { deletedCount: number }).deletedCount, 2);
+
     // Unknown /api/* route strictly returns JSON 404 (not HTML)
     const unknownApiRes = await fetch(`${srv.baseUrl}/api/does-not-exist-xyz`);
     assert.equal(unknownApiRes.status, 404);
     assert.ok((unknownApiRes.headers.get('content-type') || '').includes('application/json'));
+
+    // 8. Seeded CPUs, Exact Placement (end / after specific product), and Admin Reorder Persistence
+    const cpuListRes = await fetch(`${srv.baseUrl}/api/products?category=cpus`);
+    assert.equal(cpuListRes.status, 200);
+    const cpuListData = (await cpuListRes.json()) as { products: any[] };
+    assert.ok(cpuListData.products.length >= 4);
+    assert.ok(cpuListData.products.some((p) => p.sku === 'CPU-INTEL-14700'));
+    const intel14700 = cpuListData.products.find((p) => p.sku === 'CPU-INTEL-14700');
+    assert.ok(Array.isArray(intel14700?.spec_rows) && intel14700.spec_rows.length >= 5);
+    assert.ok(intel14700.spec_rows.some((r: any) => String(r.label_en).includes('PCI Express')));
+
+    const firstCpuId = cpuListData.products[0].id;
+    const secondCpuId = cpuListData.products[1].id;
+
+    // Create a new CPU placed directly after the first CPU
+    const createPlacedCpuRes = await fetch(`${srv.baseUrl}/api/admin/products`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${setupData.token}`,
+      },
+      body: JSON.stringify({
+        name_en: 'Intel Core i9-14900K Box',
+        name_ar: 'معالج Intel Core i9-14900K',
+        category: 'cpus',
+        brand: 'Intel',
+        condition: 'New',
+        price_egp: 31500,
+        placement: 'after',
+        afterProductId: firstCpuId,
+        spec_rows: [
+          {
+            id: 'cpu-generation',
+            label_ar: 'الجيل / السلسلة',
+            label_en: 'Generation / Series',
+            value_ar: 'الجيل الرابع عشر (14th Gen)',
+            value_en: 'Intel Core 14th Gen',
+          },
+          {
+            id: 'cpu-pcie',
+            label_ar: 'دعم PCI / PCI Express',
+            label_en: 'PCI Express Version',
+            value_ar: 'PCIe 5.0 و 4.0',
+            value_en: 'PCIe 5.0 and 4.0',
+          },
+        ],
+      }),
+    });
+    assert.equal(createPlacedCpuRes.status, 201);
+    const placedCpu = ((await createPlacedCpuRes.json()) as { product: any }).product;
+
+    const afterCreateCpuRes = await fetch(`${srv.baseUrl}/api/products?category=cpus`);
+    const afterCreateCpus = ((await afterCreateCpuRes.json()) as { products: any[] }).products;
+    assert.equal(afterCreateCpus[0].id, firstCpuId);
+    assert.equal(afterCreateCpus[1].id, placedCpu.id);
+    assert.equal(afterCreateCpus[2].id, secondCpuId);
+
+    // Move placedCpu up via reorder API so it becomes #1 inside cpus
+    const reorderRes = await fetch(`${srv.baseUrl}/api/admin/products/reorder`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${setupData.token}`,
+      },
+      body: JSON.stringify({
+        productId: placedCpu.id,
+        direction: 'up',
+        category: 'cpus',
+      }),
+    });
+    assert.equal(reorderRes.status, 200);
+
+    const afterReorderCpus = (
+      (await (await fetch(`${srv.baseUrl}/api/products?category=cpus`)).json()) as { products: any[] }
+    ).products;
+    assert.equal(afterReorderCpus[0].id, placedCpu.id);
+    assert.equal(afterReorderCpus[1].id, firstCpuId);
+
+    // Clean up temporary test CPU
+    await fetch(`${srv.baseUrl}/api/admin/products/${placedCpu.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${setupData.token}` },
+    });
   } finally {
     await srv.close();
   }

@@ -75,7 +75,7 @@ function createDefaultBlock(type: PageBlock['type']): PageBlock {
           title_ar: 'الباقة الأساسية',
           title_en: 'Standard Plan',
           price_text: 'EGP 0',
-          features_ar: 'فحص مجاني، ضمان استبدال فوري، دعم فني واتساب',
+          features_ar: 'فحص شامل، ضمان استبدال فوري، دعم فني واتساب',
           features_en: 'Free diagnostics, instant replacement warranty, WhatsApp support',
           cta_label_ar: 'اطلب الآن',
           cta_label_en: 'Get Started',

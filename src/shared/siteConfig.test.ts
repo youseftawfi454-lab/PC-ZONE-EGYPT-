@@ -5,11 +5,14 @@ import {
   DEFAULT_SITE_SETTINGS,
   applyActivityPreset,
   checkBuildCompatibility,
+  computePlacedProductOrder,
   filterBuilderSlotProducts,
   isPcBuilderComponentProduct,
   normalizeBrandSlug,
   normalizeCategorySlug,
   normalizePageSlug,
+  productMatchesDynamicCategory,
+  type CategoryRecord,
 } from './siteConfig.ts';
 
 const MOCK_LAPTOP: Product = {
@@ -123,4 +126,60 @@ test('PC Builder excludes laptops strictly from component slots and checks Intel
   });
   assert.equal(compat.compatible, false);
   assert.equal(compat.issuesAr.length, 2);
+});
+
+test('computePlacedProductOrder places products at end, start, or right after a specific product ID', () => {
+  assert.deepEqual(computePlacedProductOrder([10, 20, 30], 40, 'end'), [10, 20, 30, 40]);
+  assert.deepEqual(computePlacedProductOrder([10, 20, 30], 40, 'start'), [40, 10, 20, 30]);
+  assert.deepEqual(computePlacedProductOrder([10, 20, 30], 40, 'after', 10), [10, 40, 20, 30]);
+  assert.deepEqual(computePlacedProductOrder([10, 20, 30], 30, 'after', 10), [10, 30, 20]);
+  assert.deepEqual(computePlacedProductOrder([10, 20, 30], 40, 'after', 999), [10, 20, 30, 40]);
+});
+
+test('PC Builder accepts dedicated cpus and vga categories in their matching slots only', () => {
+  const dedicatedCpu: Product = { ...MOCK_INTEL_CPU, id: 90, category: 'cpus', name_en: 'i7-14700 Box', specs_en: '' };
+  const dedicatedGpu: Product = { ...MOCK_INTEL_CPU, id: 91, category: 'vga', name_en: 'RTX 4070', specs_en: '' };
+  assert.equal(isPcBuilderComponentProduct(dedicatedCpu, 'cpu'), true);
+  assert.equal(isPcBuilderComponentProduct(dedicatedCpu, 'gpu'), false);
+  assert.equal(isPcBuilderComponentProduct(dedicatedGpu, 'gpu'), true);
+  assert.equal(isPcBuilderComponentProduct(dedicatedGpu, 'cpu'), false);
+});
+
+test('productMatchesDynamicCategory matches direct slugs and hardware component categories', () => {
+  const cpuProd: Product = { ...MOCK_INTEL_CPU, id: 101, category: 'cpus', name_en: 'Intel Core i7-14700', specs_en: 'LGA1700' };
+  const hardwareCpuProd: Product = { ...MOCK_INTEL_CPU, id: 102, category: 'hardware', name_en: 'Intel Core i5-14400F Processor', specs_en: 'CPU' };
+  const vgaProd: Product = { ...MOCK_INTEL_CPU, id: 103, category: 'vga', name_en: 'MSI RTX 4060 GPU', specs_en: '8GB GDDR6' };
+
+  const cpuCategory = {
+    id: 1,
+    slug: 'cpus',
+    route_path: '/category/cpus',
+    name_ar: 'المعالجات',
+    name_en: 'Processors',
+    filter_category: 'cpus',
+    filter_keywords: 'processor,cpu,core i,ryzen,معالج',
+    sort_order: 3,
+    image_url: '',
+    show_in_nav: true,
+    is_active: true,
+  };
+
+  const vgaCategory: CategoryRecord = {
+    id: 2,
+    slug: 'vga',
+    route_path: '/category/vga',
+    name_ar: 'كروت الشاشة',
+    name_en: 'Graphics Cards',
+    filter_category: 'vga',
+    filter_keywords: 'rtx,gtx,radeon,graphics card,كارت شاشة',
+    sort_order: 4,
+    image_url: '',
+    show_in_nav: true,
+    is_active: true,
+  };
+
+  assert.equal(productMatchesDynamicCategory(cpuProd, cpuCategory), true);
+  assert.equal(productMatchesDynamicCategory(hardwareCpuProd, cpuCategory), true);
+  assert.equal(productMatchesDynamicCategory(vgaProd, cpuCategory), false);
+  assert.equal(productMatchesDynamicCategory(vgaProd, vgaCategory), true);
 });

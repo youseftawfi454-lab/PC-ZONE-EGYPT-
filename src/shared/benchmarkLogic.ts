@@ -141,7 +141,8 @@ export function extractSpecsFromText(text: string): {
 }
 
 export function estimateHardwareBenchmark(input: HardwareSpecInput): BenchmarkEstimate {
-  const combinedText = `${input.name_en || ''} ${input.specs_en || ''}`.trim();
+  const plainSpecsEn = String(input.specs_en || '').replace(/<[^>]+>/g, ' ');
+  const combinedText = `${input.name_en || ''} ${plainSpecsEn}`.trim();
   const parsed = extractSpecsFromText(combinedText);
 
   const cpu = (input.cpu || parsed.cpu || '').trim();
